@@ -66,7 +66,7 @@ Nothing happens to a test run without `--anyorder`.
 | Drivers | sqlite3, aiosqlite, DuckDB, psycopg 3, psycopg2, asyncpg, PyMySQL, and Django and SQLAlchemy on top of them | server-side cursors, COPY |
 | Polars | `group_by`, `join`, `unique`, `value_counts`, `partition_by`, sort ties and more, eager and lazy ([table](docs/polars.md)) | `maintain_order=True`, or any order the docs promise |
 | pandas | ties under the default, unstable sort | everything else, because pandas keeps order |
-| Sets | iteration, `list(s)`, `",".join(s)`, `s.pop()`, unpacking | dicts, which are ordered |
+| Sets | iteration, `list(s)`, `",".join(s)`, `s.pop()`, unpacking | dicts, which are ordered; sets of only numbers, which CPython iterates alike every time (`ANYORDER_NUMBER_SETS=1` includes them) |
 | Concurrency | `as_completed` (futures, asyncio), `imap_unordered` | `Executor.map`, `gather` |
 | Stores | Redis and Valkey `KEYS`, `SCAN`, hashes; MongoDB `find` without a sort | lists, streams, sorted sets, capped collections |
 
@@ -114,8 +114,12 @@ TRIALS
 - Results read at import time or in child processes aren't shuffled.
 - Shared fixtures aren't rerun unless you use `--anyorder-isolate`.
 - Reading a result early to shuffle it can change when a database lock is released.
-- It reruns tests in the same process. A test that can't pass twice is retried in a new process, and
-  listed as skipped if that doesn't work either.
+- It reruns tests in the same process. A test that can't pass twice, or that visibly changes a shared
+  fixture or a global, is rerun in a new process, and listed as skipped if that doesn't work either.
+- What a test leaves in a file or a database server is left there once per rerun, so a later test may
+  fail that passes without `--anyorder`. The report says so when that is possible. Mark the test that
+  leaves things behind with `@pytest.mark.anyorder(False)`.
+- Tests that pytest-rerunfailures may repeat aren't checked.
 
 ## Similar tools
 

@@ -40,6 +40,10 @@ KIND, POP, REPR = "set.iter", "set.pop", "set.repr"
 EXACT = "!"  # "set.iter!@file:line": shuffle at this line only, whichever line read the set first
 MAX_READERS = 20
 MAX_CONTENT = 1000
+# Numbers hash to the same value in every process, so a set of numbers built the same way always
+# iterates the same way in CPython. Reporting those lines is mostly noise.
+_NUMBERS = {int, float, complex, bool}
+NUMBERS_TOO = bool(os.environ.get("ANYORDER_NUMBER_SETS"))
 _PLAIN = {int, str, bytes, bool, type(None)}
 
 _ITERATING = {
@@ -214,6 +218,8 @@ def _permuted(s: Any, read: _Read) -> "list[Any] | None":
     if engine is None or not 2 <= len(s) <= engine.config.max_items:
         return None
     raw = list(s)
+    if not NUMBERS_TOO and all(type(x) in _NUMBERS for x in raw):
+        return None
     perm = _permutation(engine, s, raw, read)
     return None if perm is None else [raw[i] for i in perm]
 
