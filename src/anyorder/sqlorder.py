@@ -64,7 +64,7 @@ class Verdict:
         return tuple(out)
 
 
-@lru_cache(maxsize=2048)
+@lru_cache(maxsize=512)
 def analyse(sql: str, dialect: str = "sqlite") -> Verdict:
     if dialect not in DIALECTS:
         raise ValueError(f"unknown dialect {dialect!r}")
