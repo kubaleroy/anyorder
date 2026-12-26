@@ -80,3 +80,11 @@ def test_own_file_access_is_hidden_from_blocking_call_detectors(monkeypatch):
 
     e = engine(mode="shuffle")
     asyncio.run(main())
+
+
+def test_every_query_of_a_line_is_listed():
+    e = engine(mode="shuffle")
+    for sql in ("SELECT 1", "SELECT 2", "SELECT 1", "SELECT 2"):
+        e.order("sql.no-order-by", "ab", detail=sql)
+    (stats,) = e.sites.values()
+    assert (stats.detail, stats.to_dict()["also"]) == ("SELECT 1", ["SELECT 2"])

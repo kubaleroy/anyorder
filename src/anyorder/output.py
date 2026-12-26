@@ -170,6 +170,8 @@ def render_finding(finding: Finding, colour: bool = False, width: int = 80) -> s
         t.add()
         t.field("Source", f"{topic_for(c['kind']).title} [{c['kind']}]")
         t.field("SQL" if c["kind"].startswith("sql") else "Detail", c.get("detail") or "", max_lines=5)
+        for text in c.get("also") or ():
+            t.field("or SQL", text, max_lines=3)
         if c.get("before") and c.get("after"):
             room, total = t.width - _LABEL, max(c.get("max_items") or 0, len(c["before"]))
             t.row("Before", [_sample(c["before"], total, room)])

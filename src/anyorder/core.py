@@ -24,6 +24,7 @@ _PKG_DIR = os.path.dirname(os.path.abspath(__file__)) + os.sep
 _IGNORE_RE = re.compile(r"#\s*anyorder:\s*ignore\b", re.I)
 MAX_SAMPLE = 6
 MAX_SALTS = 50
+MAX_ALSO = 3
 
 
 def _library_dirs() -> tuple[str, ...]:
@@ -88,6 +89,7 @@ class SiteStats:
     before: list[str] = field(default_factory=list)  # first items of the first permuted event
     after: list[str] = field(default_factory=list)
     salts: list[str] = field(default_factory=list)  # hashed; sites that share one belong together
+    also: list[str] = field(default_factory=list)  # other SQL texts met at the same line
     readers: list[str] = field(default_factory=list)  # keys of lines that read the same set later
 
     def to_dict(self) -> dict[str, Any]:
@@ -97,7 +99,7 @@ class SiteStats:
             "source": s.source, "events": self.events, "permuted": self.permuted,
             "max_items": self.max_items, "detail": self.detail, "fix": self.fix,
             "before": list(self.before), "after": list(self.after),
-            "salts": list(self.salts), "readers": list(self.readers),
+            "salts": list(self.salts), "also": list(self.also), "readers": list(self.readers),
         }
 
 
@@ -280,6 +282,9 @@ class Engine:
             stats = self.sites.get(site.key)
             if stats is None:
                 stats = self.sites[site.key] = SiteStats(site, detail=detail, fix=fix)
+            elif site.kind.startswith("sql.") and detail != stats.detail and len(stats.also) < MAX_ALSO:
+                if detail not in stats.also:
+                    stats.also.append(detail)
             nth = stats.events
             stats.events += 1
             stats.max_items = max(stats.max_items, n)
