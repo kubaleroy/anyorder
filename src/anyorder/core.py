@@ -160,12 +160,16 @@ class Engine:
         fix: str = "",
         ties: "Sequence[Hashable] | None" = None,
         site: Site | None = None,
+        salt: "str | None" = None,
     ) -> "list[int] | None":
         """Return a permutation of range(len(items)), or None to leave the result alone.
 
         ties: one key per item. Only items in a run of consecutive equal keys may swap. Use it
         for sorts whose key has duplicates: the sort order is promised, the tie order is not.
         site: pass it when the source line is already known; otherwise the stack is walked.
+        salt: identifies the source and its content. Events with the same salt and length get the
+        same permutation at every line, for sources that repeat their order (a directory listed
+        twice). Without it each event is permuted differently.
         """
         n = len(items)
         if n < 2 or n > self.config.max_items or self.config.kind_ignored(kind):
@@ -181,7 +185,8 @@ class Engine:
             return None
         perm = list(range(n))
         for start, stop in runs:
-            perm[start:stop] = self._permute(perm[start:stop], f"{site.key}#{nth}#{start}")
+            event = f"{site.key}#{nth}" if salt is None else f"salt:{salt}"
+            perm[start:stop] = self._permute(perm[start:stop], f"{event}#{start}")
         with self._lock:
             stats.permuted += 1
             if not stats.before:
@@ -197,9 +202,18 @@ class Engine:
         return list(items) if perm is None else [items[i] for i in perm]
 
     def event_seed(
-        self, kind: str, *, detail: str = "", fix: str = "", site: Site | None = None
+        self,
+        kind: str,
+        *,
+        detail: str = "",
+        fix: str = "",
+        site: Site | None = None,
+        salt: "str | None" = None,
     ) -> "int | None":
-        """For lazy sources whose length is unknown: a seed to shuffle with, or None."""
+        """For lazy sources whose length is unknown: a seed to shuffle with, or None.
+
+        salt: as in order().
+        """
         if self.config.kind_ignored(kind):
             return None
         site = site or self.find_site(kind)
@@ -210,7 +224,8 @@ class Engine:
             return None
         with self._lock:
             stats.permuted += 1
-        return random.Random(f"{self.seed}|{site.key}#{nth}").getrandbits(32)
+        event = f"{site.key}#{nth}" if salt is None else f"salt:{salt}"
+        return random.Random(f"{self.seed}|{event}").getrandbits(32)
 
     def find_site(self, kind: str) -> Site | None:
         """The nearest stack frame that is user code, or None if there is none."""
