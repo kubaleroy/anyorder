@@ -21,7 +21,7 @@ classifiers = [
 
 [project.optional-dependencies]
 dev = [
-  "pytest>=8", "pytest-xdist", "pytest-asyncio",
+  "pytest>=8", "pytest-xdist", "pytest-asyncio", "pytest-rerunfailures",
   "polars", "pandas", "pyarrow", "duckdb",
   "sqlalchemy", "greenlet", "django", "aiosqlite",
   "psycopg[binary]", "psycopg2-binary", "asyncpg", "pymysql", "mysql-mimic",

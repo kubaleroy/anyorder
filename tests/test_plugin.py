@@ -926,6 +926,62 @@ def test_two_listings_of_one_directory_agree(project):
     assert data["checked"] == 1
 
 
+def test_failure_after_repeated_tests_says_so(project):
+    project.makepyfile(
+        """
+        from source import source
+        seen = []
+
+        def test_leaves_state():
+            seen.extend(source("ab"))
+
+        def test_later():
+            assert len(seen) == 2
+        """
+    )
+    result = run(project)
+    result.assert_outcomes(passed=1, failed=1)
+    result.stdout.fnmatch_lines(["*1 earlier test was run again in this process*", "anyorder: 1 test failed after*"])
+    result = run(project, "--anyorder-isolate")
+    result.assert_outcomes(passed=2)
+    assert "earlier test" not in result.stdout.str()
+
+
+def test_reasons_are_short(project):
+    project.makepyfile(
+        """
+        from source import source
+        seen = []
+
+        def test_leaks():
+            assert not seen, "x" * 5000
+            seen.append(source("ab"))
+            note = open("log.txt", "a").write("x")
+            assert open("log.txt").read() == "x", "y" * 5000
+        """
+    )
+    _, data = results(project)
+    (reason,) = data["skipped"].values()
+    assert "yyy" in reason and len(reason) < 400
+
+
+def test_rerunfailures_keeps_working(project):
+    pytest.importorskip("pytest_rerunfailures")
+    project.makepyfile(
+        """
+        from source import source
+        runs = []
+
+        def test_flaky():
+            runs.append(source("ab"))
+            assert len(runs) == 2
+        """
+    )
+    result = run(project, "--reruns=2", "-v")
+    assert result.parseoutcomes() == {"rerun": 1, "passed": 1}
+    result.stdout.fnmatch_lines(["not checked: *test_flaky: pytest-rerunfailures*"])
+
+
 # -- the runner on its own -----------------------------------------------------------------
 
 
@@ -954,6 +1010,18 @@ def test_investigate_moves_lines_of_one_source_together():
     assert verdict.plan.only == {"k@f:3"}
 
 
+def test_investigate_does_not_blame_a_test_that_fails_every_second_run():
+    runs = [0]  # the normal run passed
+
+    def target(plan):
+        runs[0] += 1
+        failed = runs[0] % 2
+        sites = {"k@f:1": {"permuted": int(plan is not None), "max_items": 5}}
+        return Outcome("failed" if failed else "passed", sites=sites)
+
+    assert investigate(target, make_plans(3, 0)).status == "unstable"
+
+
 def test_token_round_trip(tmp_path):
     keys = frozenset({f"fs.listdir@{tmp_path}/a, b%:é.py:12", f"set.iter!@{tmp_path.parent}/x.py:3"})
     plan = Plan("random", 42, keys)
@@ -970,5 +1038,7 @@ def test_carried_args():
     assert carried_args(args.split(), ["tests"]) == shlex.split("-vs -k foo -p my.plugin --ds=s -rA -m slow")
     assert carried_args(args.split(), ["tests"], looks=False) == shlex.split("-k foo -p my.plugin --ds=s -m slow")
     assert carried_args(["-k", "a", "a", "-q"], ["a"]) == ["-k", "a", "-q"]
+    assert carried_args(["--cov", "src", "tests", "-q"], ["tests"]) == ["-q"]
+    assert carried_args(["--cov", "tests", "-q"], ["tests"]) == ["-q"]
 
 

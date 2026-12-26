@@ -85,7 +85,7 @@ def investigate(run: Run, plans: Sequence[Plan], budget: int = 40) -> Verdict:
 
 
 def _blame(run: Run, plan: Plan, out: Outcome, budget: int) -> Verdict:
-    broken = _control(run)
+    broken = _control(run, 2)
     if broken:
         return broken
 
@@ -104,7 +104,7 @@ def _blame(run: Run, plan: Plan, out: Outcome, budget: int) -> Verdict:
         out = run(final)
         if out.status != "failed":
             return Verdict("unstable", "failed with a shuffled order, then passed with the same order")
-        broken = _control(run)
+        broken = _control(run, 2)
         if broken:
             return broken
     culprits = [out.sites[key] for key in keys if key in out.shuffled]
@@ -133,12 +133,18 @@ def is_exact(key: str) -> bool:
     return key.split("@", 1)[0].endswith(EXACT)
 
 
-def _control(run: Run) -> "Verdict | None":
-    out = run(None)
-    if out.status == "passed":
-        return None
-    detail = f": {out.error}" if out.error else ""
-    return Verdict("unstable", f"does not pass when rerun without shuffling{detail}")
+def _control(run: Run, times: int) -> "Verdict | None":
+    """None if the target passes unshuffled, several times in a row.
+
+    One pass is not enough: a test that leaves a flag toggled fails every second run, which
+    would match one shuffled run and one control run in turn.
+    """
+    for _ in range(times):
+        out = run(None)
+        if out.status != "passed":
+            detail = f": {out.error}" if out.error else ""
+            return Verdict("unstable", f"does not pass when rerun without shuffling{detail}")
+    return None
 
 
 # -- replay tokens -------------------------------------------------------------------------
@@ -219,13 +225,16 @@ def carried_args(args: Iterable[str], positional: Iterable[str], looks: bool = T
     flags = _DROP_FLAGS if looks else _DROP_FLAGS | _LOOK_FLAGS
     values = _DROP_VALUES if looks else _DROP_VALUES | _LOOK_VALUES
     out: list[str] = []
+    positional = [str(p) for p in positional]
     todo = [str(a) for a in args]
     while todo:
         arg = todo.pop(0)
         name = arg.split("=", 1)[0] if arg.startswith("--") else arg
         if name in flags:
             continue
-        if name == "--cov":  # its value is optional and must be attached
+        if name == "--cov":  # its value is optional, and may be a word of its own
+            if "=" not in arg and todo and not todo[0].startswith("-") and todo[0] not in positional:
+                todo.pop(0)
             continue
         if name in values:
             if "=" not in arg and todo:
@@ -239,7 +248,7 @@ def carried_args(args: Iterable[str], positional: Iterable[str], looks: bool = T
                 out.append("-" + "".join(kept))
             continue
         out.append(arg)
-    for pos in map(str, positional):
+    for pos in positional:
         if pos in out:
             del out[len(out) - 1 - out[::-1].index(pos)]
     return out
@@ -263,7 +272,7 @@ class ChildRun:
         self.args = list(args)
         self.cwd = cwd
         self.settings = settings  # the core.Config fields
-        self.path = list(path)
+        self.path = [str(p) for p in path]  # some programs put Path objects into sys.path
 
     def __call__(self, plan: "Plan | None") -> Outcome:
         with tempfile.TemporaryDirectory(prefix="anyorder-") as tmp:

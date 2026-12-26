@@ -40,6 +40,8 @@ from .runner import (
 CHILD_BUDGET = 16
 SHARED_REASON = "unspecified order only in class, module or session fixtures; use --anyorder-isolate"
 CACHED_REASON = "unspecified order only on first use in this process; use --anyorder-isolate"
+RETRIED_REASON = "pytest-rerunfailures may repeat it; use --reruns=0 to check it"
+MAX_ERROR = 300
 
 _start_path: list[str] = []
 
@@ -353,7 +355,9 @@ def _error_line(report: pytest.TestReport) -> str:
     if not lines:
         return "failed"
     line = lines[0] if crash is not None else lines[-1]
-    return line.removeprefix("E ").strip()
+    line = line.removeprefix("E ").strip()
+    # A failed `in os.environ` would otherwise copy the whole environment into logs and JSON.
+    return line if len(line) <= MAX_ERROR else line[: MAX_ERROR - 3] + "..."
 
 
 class _SharedFixtures:
@@ -388,10 +392,16 @@ class _SharedFixtures:
 
 
 class Checker(_SharedFixtures):
+    def __init__(self, settings: Settings) -> None:
+        super().__init__(settings)
+        self.repeated = 0  # tests that ran more than once in this process
+        self.retried: pytest.Item | None = None  # the current item, if left to pytest-rerunfailures
+
     @pytest.hookimpl(tryfirst=True)
     def pytest_runtest_protocol(self, item: pytest.Item, nextitem: pytest.Item | None) -> object:
         enabled, ignore = _marker(item)
-        if not enabled:
+        self.retried = item if enabled and _is_retried(item) else None
+        if not enabled or self.retried:
             return None
         hooks = item.ihook
         hooks.pytest_runtest_logstart(nodeid=item.nodeid, location=item.location)
@@ -399,11 +409,31 @@ class Checker(_SharedFixtures):
         hooks.pytest_runtest_logfinish(nodeid=item.nodeid, location=item.location)
         return True
 
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_makereport(self, item: pytest.Item, call: Any) -> Any:
+        report = yield
+        if item is self.retried and report.when == "call" and report.passed:
+            _attach(report, {"status": "skipped", "reason": RETRIED_REASON})
+        return report
+
+    def _warn_of_repeats(self, report: pytest.TestReport) -> None:
+        """Say so if a failure of a normal run may be the work of our own reruns."""
+        if report.failed and self.repeated:
+            earlier = "1 earlier test was" if self.repeated == 1 else f"{self.repeated} earlier tests were"
+            text = (
+                f"{earlier} run again in this process with shuffled results. If this test passes without\n"
+                "--anyorder, one of them leaves state behind when repeated. Use --anyorder-isolate, or mark\n"
+                "that test with @pytest.mark.anyorder(False)."
+            )
+            report.sections.append(("anyorder", text))
+            _attach(report, {"status": "suspect"})
+
     def _run(self, item: pytest.Item, nextitem: pytest.Item | None, config: core.Config) -> None:
         run = ItemRun(item)
         log = item.ihook.pytest_runtest_logreport
 
         def log_teardown(report: pytest.TestReport) -> None:
+            self._warn_of_repeats(report)
             log(report=report)
             _interact(run, report)
 
@@ -450,6 +480,7 @@ class Checker(_SharedFixtures):
         """
         item, log = run.item, run.hooks.pytest_runtest_logreport
         setup = run.phase("setup")
+        self._warn_of_repeats(setup)
         log(report=setup)
         _interact(run, setup)
         if not setup.passed:
@@ -462,6 +493,7 @@ class Checker(_SharedFixtures):
         passed = call.passed and not hasattr(call, "wasxfail") and not any(r.failed for r in run.extra)
         if passed and self._worth_checking(item, engine):
             return call, True
+        self._warn_of_repeats(call)
         log(report=call)
         _interact(run, call)
         return (call if passed else None), False
@@ -497,6 +529,7 @@ class Checker(_SharedFixtures):
 
         scope = "test"
         if not settings.isolate:
+            self.repeated += bool(plans)
             verdict = investigate(here, plans)
         if settings.isolate or verdict.status == "unstable":
             scope = "all"
@@ -579,6 +612,17 @@ class Checker(_SharedFixtures):
             return report
         finally:
             run.end()
+
+
+def _is_retried(item: pytest.Item) -> bool:
+    """Whether pytest-rerunfailures would repeat this test on failure. It must run it itself then."""
+    module = sys.modules.get("pytest_rerunfailures")
+    if module is None or not item.config.pluginmanager.is_registered(module):
+        return False
+    try:
+        return bool(module.get_reruns_count(item))
+    except Exception:
+        return False
 
 
 def _interact(run: ItemRun, report: pytest.TestReport, call: Any = None) -> None:
@@ -714,6 +758,7 @@ class Reporter:
         self.sites: dict[str, dict[str, Any]] = {}
         self.replayed: set[str] = set()
         self.replay_failed = False
+        self.suspect: set[str] = set()  # failed normally, after other tests had been repeated
 
     def pytest_report_header(self) -> str:
         s = self.settings
@@ -729,6 +774,8 @@ class Reporter:
         if status == "replay":
             self.replayed.update(payload["shuffled"])
             self.replay_failed |= report.failed
+        elif status == "suspect":
+            self.suspect.add(report.nodeid)
         elif status == "untouched":
             self.report.untouched += 1
         elif status == "skipped":
@@ -767,7 +814,7 @@ class Reporter:
                 write(line)
             return
         report = self.report
-        if not (report.checked or report.untouched or report.skipped):
+        if not (report.checked or report.untouched or report.skipped or self.suspect):
             return
         if report.findings or (report.skipped and terminalreporter.verbosity > 0):
             terminalreporter.section("anyorder")
@@ -777,6 +824,11 @@ class Reporter:
             for target, reason in report.skipped.items():
                 write(f"not checked: {target}: {reason}")
         write(self._counts())
+        if self.suspect:
+            write(
+                f"anyorder: {_tests(len(self.suspect))} failed after earlier tests had been repeated; "
+                "if they pass without --anyorder, use --anyorder-isolate"
+            )
 
     def _finding_lines(self) -> Iterator[str]:
         groups: dict[tuple[str, ...], list[Finding]] = {}
