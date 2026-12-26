@@ -14,9 +14,10 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 from urllib.parse import quote, unquote
 
+from .adapters.sets import EXACT, refine
 from .search import minimize
 
 CONFIRMATIONS = 2
@@ -89,10 +90,15 @@ def _blame(run: Run, plan: Plan, out: Outcome, budget: int) -> Verdict:
         return broken
 
     def fails(only: frozenset[str]) -> bool:
-        return run(Plan(plan.strategy, plan.seed, only)).status == "failed"
+        nonlocal out
+        again = run(Plan(plan.strategy, plan.seed, only))
+        if again.status == "failed":
+            out = again
+        return again.status == "failed"
 
     salts = {key: out.sites[key].get("salts", ()) for key in out.shuffled}
     keys, minimal = minimize(out.shuffled, fails, budget, salts=salts)
+    keys = refine_sets(keys, out.sites, fails, budget)
     final = Plan(plan.strategy, plan.seed, frozenset(keys))
     for _ in range(CONFIRMATIONS):
         out = run(final)
@@ -105,6 +111,26 @@ def _blame(run: Run, plan: Plan, out: Outcome, budget: int) -> Verdict:
     if not culprits:
         return Verdict("unstable", "failed on a rerun in which nothing was shuffled")
     return Verdict("finding", plan=final, outcome=out, culprits=culprits, minimal=minimal)
+
+
+def refine_sets(
+    keys: Sequence[str], sites: Mapping[str, Mapping[str, Any]], fails: Callable[[frozenset[str]], bool], budget: int
+) -> list[str]:
+    """Replace the first reader of a set by the reader that depends on its order, if just one does."""
+    only = frozenset(keys)
+    for key in keys:
+        readers = sites.get(key, {}).get("readers", ())
+        if readers and len(readers) < budget:
+            only = refine(only, [key, *readers], fails)
+    return sorted(only)
+
+
+def exact_key(key: str) -> str:
+    return key.replace("@", EXACT + "@", 1)
+
+
+def is_exact(key: str) -> bool:
+    return key.split("@", 1)[0].endswith(EXACT)
 
 
 def _control(run: Run) -> "Verdict | None":
@@ -141,12 +167,14 @@ def decode_token(token: str, base: str) -> tuple[Plan, str]:
 def _portable(key: str, base: str) -> str:
     kind, rest = key.split("@", 1)
     path, line = rest.rsplit(":", 1)
+    kind = kind.replace(EXACT, "+")  # "!" would need quotes in a shell
     return f"{kind}@{quote(show_path(path, base).replace(os.sep, '/'), safe='/:')}:{line}"
 
 
 def _absolute(key: str, base: str) -> str:
     kind, rest = key.split("@", 1)
     path, line = rest.rsplit(":", 1)
+    kind = kind.replace("+", EXACT)
     return f"{kind}@{os.path.abspath(os.path.join(base, unquote(path)))}:{int(line)}"
 
 

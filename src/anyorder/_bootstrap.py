@@ -29,7 +29,7 @@ except ModuleNotFoundError:
     sys.path.remove(_parent)
 
 from anyorder import core
-from anyorder.adapters import install_all
+from anyorder.adapters import install_all, sets
 
 
 def main() -> None:
@@ -58,6 +58,7 @@ def main() -> None:
         outcome["ended"] = True
         save()
 
+    sets.set_roots(plan["roots"])
     install_all()
     save()
     atexit.register(end)  # first in, last out: after threads and the program's own handlers
@@ -90,7 +91,7 @@ def _run_script(path: str) -> None:
     if not getattr(sys.flags, "safe_path", False):
         sys.path.insert(0, os.path.dirname(os.path.realpath(full)))
     with open(full, "rb") as f:
-        code = compile(f.read(), full, "exec", dont_inherit=True)
+        code = sets.compile_source(f.read(), full)
     module = types.ModuleType("__main__")
     loader = importlib.machinery.SourceFileLoader("__main__", full)
     module.__dict__.update(__file__=full, __loader__=loader, __builtins__=__builtins__)

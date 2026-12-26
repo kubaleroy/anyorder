@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import sys
 import textwrap
 
 import pytest
@@ -853,6 +854,60 @@ def test_sets(project):
         assert culprit["kind"].startswith("set.") and culprit["file"].endswith("app.py")
 
 
+READERS = """
+def main():
+    names = {str(n) for n in range(20)}
+    total = len(",".join(names))
+    rows = list(names)
+    first = [n for n in names][0]
+    return total, len(rows), first
+"""
+
+
+@pytest.mark.parametrize("extra", [[], ["-n1"], ["--anyorder-isolate"]])
+def test_the_reader_that_depends_on_the_set_is_named(project, extra, monkeypatch):
+    monkeypatch.setenv("PYTHONHASHSEED", "0")
+    (project.path / "app.py").write_text(READERS)
+    project.makepyfile(
+        test_a="""
+        from anyorder import core
+        from app import main
+
+        def test_it():
+            with core.paused():
+                expected = main()
+            assert main() == expected
+        """
+    )
+    result, data = results(project, *extra)
+    (finding,) = data["findings"]
+    (culprit,) = finding["culprits"]
+    assert (culprit["line"], culprit["kind"]) == (6, "set.iter")
+    assert not any("!" in s["key"] for s in data["sites"])
+    (first,) = [s for s in data["sites"] if s["line"] == 4]
+    assert [r.rsplit(":", 1)[1] for r in first["readers"]] == ["5", "6"]
+    result.stdout.no_fnmatch_line("*set.iter!*")
+    assert "set.iter+@app.py:6" in finding["repro"] and "'" not in finding["repro"]
+    replay = project.runpytest_subprocess(*shlex.split(finding["repro"])[1:])
+    replay.assert_outcomes(failed=1)
+    replay.stdout.fnmatch_lines(["*app.py:6 in main*[[]set.iter[]]"])
+
+
+def test_scripts_are_rewritten_too_and_the_right_reader_is_named(project, monkeypatch):
+    monkeypatch.setenv("PYTHONHASHSEED", "0")
+    (project.path / "script.py").write_text(READERS + "\nprint(main())\n")
+    result = project.run(sys.executable, "-m", "anyorder", "run", "script.py")
+    result.stdout.fnmatch_lines(["*script.py:6 in main*"])
+    result.stdout.no_fnmatch_line("script.py:4 *")
+    result.stdout.no_fnmatch_line("*set.iter!*")
+    result = project.run(
+        sys.executable, "-m", "anyorder", "run", "--rounds=1", "--seed=0", "--strategy=reverse",
+        "--only=script.py:6", "script.py",
+    )  # fmt: skip
+    result.stdout.fnmatch_lines(["*script.py:6 in main*"])
+    assert result.ret == 1
+
+
 def test_two_listings_of_one_directory_agree(project):
     project.makepyfile(
         test_a="""
@@ -900,7 +955,7 @@ def test_investigate_moves_lines_of_one_source_together():
 
 
 def test_token_round_trip(tmp_path):
-    keys = frozenset({f"fs.listdir@{tmp_path}/a, b%:é.py:12", f"sql.ties@{tmp_path.parent}/x.py:3"})
+    keys = frozenset({f"fs.listdir@{tmp_path}/a, b%:é.py:12", f"set.iter!@{tmp_path.parent}/x.py:3"})
     plan = Plan("random", 42, keys)
     token = encode_token(plan, "all", str(tmp_path))
     assert str(tmp_path) not in token

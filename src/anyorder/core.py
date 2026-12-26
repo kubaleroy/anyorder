@@ -88,15 +88,16 @@ class SiteStats:
     before: list[str] = field(default_factory=list)  # first items of the first permuted event
     after: list[str] = field(default_factory=list)
     salts: list[str] = field(default_factory=list)  # hashed; sites that share one belong together
+    readers: list[str] = field(default_factory=list)  # keys of lines that read the same set later
 
     def to_dict(self) -> dict[str, Any]:
         s = self.site
         return {
-            "key": s.key, "kind": s.kind, "file": s.file, "line": s.line, "func": s.func,
+            "key": s.key, "kind": s.kind.rstrip("!"), "file": s.file, "line": s.line, "func": s.func,
             "source": s.source, "events": self.events, "permuted": self.permuted,
             "max_items": self.max_items, "detail": self.detail, "fix": self.fix,
             "before": list(self.before), "after": list(self.after),
-            "salts": list(self.salts),
+            "salts": list(self.salts), "readers": list(self.readers),
         }
 
 

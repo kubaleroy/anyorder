@@ -16,6 +16,7 @@ from typing import Any, Callable
 from .compare import SEVERITY, Difference, compare
 from .model import Finding, Report
 from .output import CRASHES, VALUES_DIFFER, short_path
+from .runner import exact_key, is_exact, refine_sets
 from .search import minimize
 
 _BOOTSTRAP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_bootstrap.py")
@@ -191,6 +192,10 @@ class ScriptCheck:
             return set(self.seen)
         wanted = {_split_line(x) for x in self.opt.only}
         keys = {k for k, s in self.seen.items() if (s["file"], s["line"]) in wanted}
+        # A line that only reads a set after another line did has no entry of its own.
+        found = {_place(k) for k in keys}
+        readers = {r for s in self.seen.values() for r in s.get("readers", ())}
+        keys |= {exact_key(r) for r in readers if _place(r) in wanted - found}
         if not keys:
             raise CannotCheck(
                 f"No result of unspecified order was seen at {', '.join(self.opt.only)}. "
@@ -238,7 +243,7 @@ class ScriptCheck:
         if not keys:
             return None, set()
         culprits, minimal = minimize(keys, fails, salts={k: self.seen[k].get("salts", ()) for k in keys if k in self.seen})
-        only = frozenset(culprits)
+        only = frozenset(refine_sets(culprits, self.seen, fails, budget=40))
         self.progress("confirming")
         outcome = self._run("shuffle", seed, strategy, only)
         change = self._change(outcome)
@@ -252,7 +257,7 @@ class ScriptCheck:
             worse = self._change(other)
             if worse and other and _rank(worse.severity) > _rank(change.severity):
                 outcome, change, seed, strategy = other, worse, other_seed, other_strategy
-        sites = [s for s in outcome.sites if s["key"] in only] or [self.seen[k] for k in culprits]
+        sites = [s for s in outcome.sites if s["key"] in only] or [self.seen[k] for k in culprits if k in self.seen]
         note = change.severity
         if self.calm:
             note += "; normal runs of this script already differ from each other, without any shuffling"
@@ -262,7 +267,7 @@ class ScriptCheck:
             target=self.opt.command, culprits=sites, error=change.error, failure=change.failure,
             seed=seed, strategy=strategy, note=note, repro=self._repro(sites, seed, strategy),
         )
-        return finding, set(only)
+        return finding, {*culprits, *only}
 
     def _repro(self, sites: list[dict[str, Any]], seed: int, strategy: str) -> str:
         words = ["anyorder", "run", "--rounds=1", f"--seed={seed}", f"--strategy={strategy}"]
@@ -313,7 +318,10 @@ class ScriptCheck:
             except (OSError, ValueError):
                 raise CannotCheck("Anyorder could not start the script.", _tail(done.stderr)) from None
         for s in data["sites"]:
-            self.seen.setdefault(s["key"], s)
+            if is_exact(s["key"]):
+                continue
+            readers = self.seen.setdefault(s["key"], s)["readers"]
+            readers += [r for r in s["readers"] if r not in readers]
         files = self._files()
         return Outcome(
             done.returncode, done.stdout, done.stderr, files, data["exception"], data["sites"], seconds, data["ended"]
@@ -387,6 +395,11 @@ def _split_line(where: str) -> tuple[str, int]:
     if not path or not line.isdigit():
         raise CannotCheck(f"--only wants FILE:LINE, not {where!r}.")
     return os.path.abspath(path), int(line)
+
+
+def _place(key: str) -> tuple[str, int]:
+    path, _, line = key.split("@", 1)[1].rpartition(":")
+    return path, int(line)
 
 
 def _tail(data: bytes, lines: int = 30) -> str:

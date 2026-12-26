@@ -290,7 +290,7 @@ def test_same_environment_as_python(cli):
         import core  # a module of the user with the name of one of ours
         if __name__ == "__main__":
             print(__file__, __name__, sys.argv, sys.path[0], __spec__, core.x, sys.modules["__main__"].__dict__ is globals())
-            print(repr(sys.stdin.read()), sorted(k for k in globals() if k.startswith("__")))
+            print(repr(sys.stdin.read()), sorted(k for k in globals() if k.startswith("__") and k != "__anyorder__"))
             atexit.register(print, "bye")
             threading.Timer(0.1, lambda: print("late", len(threading.enumerate()))).start()
     """

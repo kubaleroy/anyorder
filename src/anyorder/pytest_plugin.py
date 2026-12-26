@@ -31,6 +31,7 @@ from .runner import (
     decode_token,
     encode_token,
     investigate,
+    is_exact,
     make_plans,
     shell_join,
     show_path,
@@ -485,6 +486,8 @@ class Checker(_SharedFixtures):
 
         def note(out: Outcome) -> Outcome:
             for key, stats in out.sites.items():
+                if is_exact(key):  # listed under its plain key already
+                    continue
                 have = seen.setdefault(key, stats)
                 if stats["permuted"] > have["permuted"]:
                     have.update({k: stats[k] for k in ("permuted", "before", "after")})
@@ -803,7 +806,7 @@ class Reporter:
         missed = sorted((plan.only or frozenset()) - self.replayed)
         for key in missed:
             kind, place = key.split("@", 1)
-            yield f"anyorder: nothing to shuffle at {show_path(place, self.settings.cwd)} [{kind}]; has the code changed?"
+            yield f"anyorder: nothing to shuffle at {show_path(place, self.settings.cwd)} [{kind.rstrip('!')}]; has the code changed?"
         if missed or self.replay_failed:
             return
         yield "anyorder: passed with the shuffled order"
