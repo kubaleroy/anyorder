@@ -47,7 +47,8 @@ def own_io() -> Iterator[None]:
     program's fault.
     """
     asyncio = sys.modules.get("asyncio")
-    loop = asyncio._get_running_loop() if asyncio else None
+    # The attribute is missing while asyncio is still being imported.
+    loop = asyncio._get_running_loop() if hasattr(asyncio, "_set_running_loop") else None
     if loop is None:
         yield
         return
