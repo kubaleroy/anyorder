@@ -61,3 +61,22 @@ def test_minimize_keeps_sites_of_one_source_together():
 
     assert minimize([str(i) for i in range(9)], pairing, salts=salts) == (["4"], True)
     assert minimize(["2", "7"], lambda s: "7" in s, salts=salts) == (["7"], True)
+
+
+def test_own_file_access_is_hidden_from_blocking_call_detectors(monkeypatch):
+    import asyncio
+    import os
+
+    real = os.path.abspath
+
+    def guarded(path):
+        assert asyncio._get_running_loop() is None, "blocking call in the event loop"
+        return real(path)
+
+    async def main():
+        monkeypatch.setattr(os.path, "abspath", guarded)
+        assert e.order("x", "ab")
+        assert asyncio.get_running_loop()
+
+    e = engine(mode="shuffle")
+    asyncio.run(main())

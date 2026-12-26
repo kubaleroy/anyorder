@@ -39,6 +39,25 @@ def _library_dirs() -> tuple[str, ...]:
 LIBRARY_DIRS = _library_dirs()
 
 
+@contextmanager
+def own_io() -> Iterator[None]:
+    """Hide the running event loop while Anyorder reads files for itself.
+
+    Tools like blockbuster fail a test that does blocking calls inside a loop. Ours are not the
+    program's fault.
+    """
+    asyncio = sys.modules.get("asyncio")
+    loop = asyncio._get_running_loop() if asyncio else None
+    if loop is None:
+        yield
+        return
+    asyncio._set_running_loop(None)
+    try:
+        yield
+    finally:
+        asyncio._set_running_loop(loop)
+
+
 @dataclass(frozen=True)
 class Site:
     """A line of user code that received a result of unspecified order."""
@@ -98,7 +117,8 @@ class Config:
     def is_user_file(self, filename: str) -> bool:
         hit = self._user.get(filename)
         if hit is None:
-            hit = self._user[filename] = self._classify(filename)
+            with own_io():
+                hit = self._user[filename] = self._classify(filename)
         return hit
 
     def _classify(self, filename: str) -> bool:
@@ -238,8 +258,10 @@ class Engine:
         while frame is not None:
             code = frame.f_code
             if is_user(code.co_filename):
-                site = Site(kind, os.path.abspath(code.co_filename), frame.f_lineno, code.co_name)
-                return None if _IGNORE_RE.search(site.source) else site
+                with own_io():
+                    path = os.path.abspath(code.co_filename)
+                    site = Site(kind, path, frame.f_lineno, code.co_name)
+                    return None if _IGNORE_RE.search(site.source) else site
             frame = frame.f_back
         return None
 
