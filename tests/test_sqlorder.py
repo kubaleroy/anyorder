@@ -166,6 +166,7 @@ def test_sort_keys(sql, names, positions, dialect):
         ("SELECT a FROM t UNION ALL SELECT a FROM u", QUIET),
         ("SELECT a, count(*) FROM t GROUP BY a UNION ALL SELECT 'all', count(*) FROM t", QUIET),
         ("SELECT row_number() OVER () FROM t", QUIET),
+        ("SELECT a, max(a) OVER (ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM t", QUIET),
         ("SELECT * FROM (SELECT * FROM t ORDER BY a) WHERE b", QUIET),
         ("SELECT * FROM (SELECT a, count(*) FROM t GROUP BY a ORDER BY a)", QUIET),
         ("WITH s AS (SELECT a FROM t GROUP BY a ORDER BY a) SELECT * FROM s", QUIET),

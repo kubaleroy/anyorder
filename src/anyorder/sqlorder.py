@@ -872,10 +872,11 @@ def _over_at(tokens: Sequence[Tok], i: int) -> bool:
 
 
 def _has_window(tokens: Sequence[Tok]) -> bool:
-    """A window function with something in its OVER clause."""
+    """A window function that partitions or sorts. With a bare frame the OVER clause is as good as empty."""
     for i, tok in enumerate(tokens):
         if tok.is_word("over") and i + 1 < len(tokens):
-            if tokens[i + 1].kind != "group" or tokens[i + 1].items:
+            spec = tokens[i + 1]
+            if spec.kind != "group" or (spec.items and not spec.items[0].is_word("rows", "range", "groups")):
                 return True
         elif tok.kind == "group" and not _holds_query(tok) and _has_window(tok.items):
             return True
