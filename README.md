@@ -90,7 +90,7 @@ The orders depend only on a seed, so the printed command reproduces the failure.
 ```toml
 [tool.pytest.ini_options]
 anyorder = true                      # same as --anyorder
-anyorder_mode = "warn"               # report, but don't fail
+anyorder_mode = "warn"               # report, but don't fail: a good way to start
 anyorder_rounds = "3"
 anyorder_ignore = ["set"]            # a kind or a whole family
 anyorder_ignore_files = ["vendor/*"]
@@ -105,7 +105,22 @@ work too. There is also a small [VS Code extension](editors/vscode).
 
 ## Tried on real packages
 
-TRIALS
+Anyorder ran on the test suites of 27 packages from PyPI in December 2026. It pointed at seven lines
+in the packages' own code. Three examples, each confirmed without Anyorder:
+
+- **utilsforecast 0.2.17**, `feature_engineering.py:235`. A Polars join without `maintain_order`,
+  whose result is later glued to other columns by position. With Polars 1.31 set to its streaming engine, about
+  1.09 million of 1.2 million rows silently got the wrong month. The in-memory
+  engine and Polars 2.2 kept the order in the same script, which is why nobody notices.
+- **networkx 3.7**, `algorithms/chordal.py:329`. `max()` over a set breaks ties by hash order.
+  `find_induced_nodes` on the documented example, with string names, returned too few nodes in 4 of 12
+  Python processes.
+- **django-guardian 3.5.4**, `shortcuts.py:510`. `get_groups_with_perms(attach_perms=True)` returns each
+  group's permissions in whatever order the database chose. The sibling function for users sorts them.
+
+Another 144 failing tests were order-dependent only in the test itself. Some came from sets of
+numbers in networkx, which Anyorder no longer shuffles. The trials also exposed four cases where
+Anyorder itself was wrong or in the way; those are fixed. Suites took 1 to 2 times as long. Details are in [docs/trials.md](docs/trials.md).
 
 ## What it can't do
 
@@ -120,6 +135,9 @@ TRIALS
   fail that passes without `--anyorder`. The report says so when that is possible. Mark the test that
   leaves things behind with `@pytest.mark.anyorder(False)`.
 - Tests that pytest-rerunfailures may repeat aren't checked.
+
+- Tests that leave files or rows on a database server behind can affect later tests when they are
+  rerun. Until your suite is clean, run Anyorder as a separate CI job in `warn` mode.
 
 ## Similar tools
 
