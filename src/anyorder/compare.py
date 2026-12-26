@@ -7,7 +7,6 @@ import csv
 import difflib
 import io
 import json
-import os
 import re
 from collections import Counter
 from dataclasses import dataclass
@@ -114,7 +113,7 @@ def _first_moved(old: list[str], new: list[str], diff: str) -> str:
 def _pair(a: str, b: str, width: int = 70) -> tuple[str, str]:
     """Both texts quoted. Long ones start shortly before the place where they part."""
     if max(len(a), len(b)) > width:
-        same = len(os.path.commonprefix([a, b]))
+        same = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
         if same > width // 2:
             a, b = ("..." + x[same - 20 :] for x in (a, b))
     return _quote(a, width), _quote(b, width)

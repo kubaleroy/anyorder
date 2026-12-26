@@ -91,16 +91,13 @@ def _cut(text: str, width: int) -> str:
 
 def _sample(items: list[str], total: int, width: int) -> str:
     """As many whole items as fit, then how many there are in all."""
-    tail = f", ... ({total} items)" if total > len(items) else ""
-    out = ""
-    for i, item in enumerate(items):
-        piece = (", " if i else "") + _clean(item)
-        rest = tail if i == len(items) - 1 else f", ... ({max(total, len(items))} items)"
-        if len(out) + len(piece) + len(rest) > width:
-            tail = f", ... ({max(total, len(items))} items)"
-            break
-        out += piece
-    return out + tail if out else _cut(_clean(items[0]), width)
+    tail = f", ... ({max(total, len(items))} items)"
+    shown = [_clean(item) for item in items]
+    for n in range(len(shown), 0, -1):
+        text = ", ".join(shown[:n]) + (tail if n < total else "")
+        if len(text) <= width:
+            return text
+    return _cut(shown[0], width - len(tail)) + tail
 
 
 def _wrap_command(command: str, width: int) -> list[str]:
@@ -179,11 +176,15 @@ def render_finding(finding: Finding, colour: bool = False, width: int = 80) -> s
             t.row("After", [_sample(c["after"], total, room)])
         t.field("Fix", c.get("fix") or "", "green")
     t.add()
-    t.field("Error", finding.error, "red")
+    t.field(_outcome_label(finding), finding.error, "red")
     t.field("Note", _free_note(finding))
     if finding.repro:
         t.row("Reproduce", _wrap_command(finding.repro, t.width - _LABEL))
     return "\n".join(t.lines).rstrip()
+
+
+def _outcome_label(finding: Finding) -> str:
+    return "Error" if severity(finding) in ("", CRASHES) else "Change"
 
 
 def _free_note(finding: Finding) -> str:
@@ -322,7 +323,7 @@ def _message(findings: list[Finding]) -> str:
         lines[-1] += f" and {len(findings) - 1} more"
     lines += [f"Fix: {c['fix']}" for c in first.culprits if c.get("fix")]
     if first.error:
-        lines.append(f"Error: {first.error}")
+        lines.append(f"{_outcome_label(first)}: {first.error}")
     if first.repro:
         lines.append(f"Reproduce: {first.repro}")
     return _clean("\n".join(lines))
@@ -468,7 +469,7 @@ def _html_finding(findings: list[Finding]) -> str:
         f"<article><h2>{_e(statement(first))}</h2>",
         *map(_html_culprit, first.culprits),
         _dl([
-            ("Error", f"<code class=err>{_e(first.error)}</code>" if first.error else ""),
+            (_outcome_label(first), f"<code class=err>{_e(first.error)}</code>" if first.error else ""),
             ("Note", _e(_free_note(first))),
         ]),
         f"<p class=soft>Seen in</p><ul>{targets}</ul>",

@@ -63,10 +63,15 @@ def main(argv: "Sequence[str] | None" = None) -> int:
     return 2
 
 
-def _problem(text: str) -> int:
-    lines = [w for line in text.splitlines() for w in (textwrap.wrap(line, 80, break_on_hyphens=False,
-             subsequent_indent=line[: len(line) - len(line.lstrip())]) or [""])]
-    output.write("anyorder: " + "\n".join(lines) + "\n", sys.stderr)
+def _problem(text: str, quoted: str = "") -> int:
+    """Say what is wrong. `quoted` is output of another program, shown unwrapped."""
+    lines = []
+    for line in f"anyorder: {text}".splitlines():
+        indent = line[: len(line) - len(line.lstrip())]
+        lines += textwrap.wrap(line, 80, break_on_hyphens=False, break_long_words=False, subsequent_indent=indent) or [""]
+    if quoted.strip():
+        lines += ["", quoted.rstrip()]
+    output.write("\n".join(lines) + "\n", sys.stderr)
     return 2
 
 
@@ -76,7 +81,7 @@ def _add_output_options(parser: argparse.ArgumentParser) -> None:
 
 
 def _show(report: Report) -> None:
-    width = min(100, shutil.get_terminal_size((80, 24)).columns)
+    width = min(100, shutil.get_terminal_size((80, 24)).columns) if sys.stdout.isatty() else 80
     output.write(output.render_text(report, output.use_colour(sys.stdout), width))
 
 
@@ -213,7 +218,7 @@ def _run(argv: list[str]) -> int:
         report = ScriptCheck(options, progress).check()
     except CannotCheck as exc:
         progress("")
-        return _problem(str(exc))
+        return _problem(str(exc), exc.quoted)
     progress("")
     if opt.output is not None:
         _write_file(report, opt.format or "text", opt.output)

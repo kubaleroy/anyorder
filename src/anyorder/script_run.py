@@ -25,6 +25,10 @@ _MAX_FINDINGS = 20
 class CannotCheck(Exception):
     """The script cannot be judged. The message tells the user why and what to do."""
 
+    def __init__(self, message: str, quoted: str = "") -> None:
+        super().__init__(message)
+        self.quoted = quoted  # output of the script, to be shown as it is
+
 
 @dataclass
 class Options:
@@ -63,6 +67,7 @@ class Outcome:
     exception: str
     sites: list[dict[str, Any]]
     seconds: float
+    ended: bool  # false if it was killed or called os._exit(), which hides its sites
 
 
 @dataclass
@@ -82,6 +87,7 @@ class ScriptCheck:
         self.progress = progress
         self.runs = 0
         self.last_mode = ""
+        self.calm = False
         self.timed_out = 0
         self.base: Outcome | None = None
         self.limit = options.timeout
@@ -109,14 +115,19 @@ class ScriptCheck:
                     )
                 if self.last_mode == "shuffle":  # leave the script's own files as a normal run does
                     self.progress("last normal run")
-                    self._run("record")
+                    self._normal()
+                if self.calm and not report.findings:
+                    report.skipped.setdefault(self.opt.command, (
+                        "Two normal runs of this script differ, and agree once results keep one order. Shuffling "
+                        "did not show which line is the reason. Try more rounds."
+                    ))
             else:
                 report.untouched = 1
         finally:
             if self.base is not None:
                 self._restore(self.base.files)
-        report.findings.sort(key=lambda f: _rank(f.note), reverse=True)
-        report.sites = sorted(self.seen.values(), key=lambda s: (s["file"], s["line"], s["kind"]))
+            report.findings.sort(key=lambda f: _rank(f.note), reverse=True)
+            report.sites = sorted(self.seen.values(), key=lambda s: (s["file"], s["line"], s["kind"]))
         return report
 
     def _baseline(self) -> None:
@@ -125,8 +136,11 @@ class ScriptCheck:
         if first is None:
             raise CannotCheck(f"The script did not finish within {self.limit:g} seconds.")
         if first.exception:
+            raise CannotCheck(f"The script fails without any shuffling: {first.exception}", _tail(first.stderr))
+        if not first.ended:
             raise CannotCheck(
-                f"The script fails without any shuffling: {first.exception}\n\n{_tail(first.stderr)}".rstrip()
+                f"The script ended abruptly with exit code {first.code} (by os._exit() or a signal), "
+                "so Anyorder could not see which lines received results of unspecified order."
             )
         self.base = first
         self.progress("normal run 2 of 2")
@@ -134,22 +148,43 @@ class ScriptCheck:
         change = self._change(second)
         if second is None or change:
             what = change.error if change else "it did not finish the second time"
-            raise CannotCheck(self._not_deterministic(what))
+            self._calm_baseline(what)
         if self.limit is None:
             self.limit = max(60.0, 20 * max(first.seconds, second.seconds))
+
+    def _calm_baseline(self, what: str) -> None:
+        """Normal runs differ, which can be the very bug we look for: Polars, for one, returns
+        groups in another order every time. An engine that shuffles nothing makes such sources keep
+        one order. If the runs agree then, they are a baseline to compare with.
+        """
+        self.calm = True
+        self.progress("normal runs differ; trying with a fixed order")
+        runs = [self._normal() for _ in range(3)] if self.seen else [None]
+        if None in runs or any(self._change(run, runs[0]) for run in runs):
+            raise CannotCheck(self._not_deterministic(what))
+        self.base = runs[0]
+
+    def _normal(self) -> "Outcome | None":
+        return self._run("shuffle", only=frozenset()) if self.calm else self._run("record")
 
     def _not_deterministic(self, what: str) -> str:
         text = (
             "Two normal runs of this script already differ, so a difference after shuffling would "
             f"prove nothing.\n\n  {what}\n\n"
-            "Common causes are a timestamp, a random number without a seed, or a file that the "
-            "script appends to. "
         )
-        if not self.opt.compare:
-            text += "To leave out the part that varies, name what to compare: --compare exit, or --compare 'files:out/*.csv'."
+        if self.seen:
+            lines = list(dict.fromkeys(f"{short_path(s['file'])}:{s['line']}" for s in self.seen.values()))
+            text += "It may come from a line that received results of unspecified order:\n\n"
+            text += "".join(f"  {x}\n" for x in lines[:10]) + ("  ...\n" if len(lines) > 10 else "")
+            text += "\nOther common causes are "
         else:
-            text += "Compare another part, or make this one repeatable first."
-        return text
+            text += "Common causes are "
+        text += "a timestamp, a random number without a seed, or a file that the script appends to. "
+        if self.opt.compare:
+            return text + "Compare another part, or make this one repeatable first."
+        return text + (
+            "To leave out the part that varies, name what to compare: --compare exit, or --compare 'files:out/*.csv'."
+        )
 
     def _candidates(self) -> set[str]:
         if not self.opt.only:
@@ -181,6 +216,8 @@ class ScriptCheck:
                     break
                 assert outcome is not None
                 shuffled = [s["key"] for s in outcome.sites if s["permuted"]]
+                if not outcome.ended:
+                    shuffled = sorted(self.seen if only is None else only)
                 finding, culprits = self._explain(shuffled, seed, strategy, rounds)
                 if finding is None:
                     report.skipped[self.opt.command] = (
@@ -205,7 +242,7 @@ class ScriptCheck:
         self.progress("confirming")
         outcome = self._run("shuffle", seed, strategy, only)
         change = self._change(outcome)
-        if change is None or outcome is None or self._change(self._run("record")):
+        if change is None or outcome is None or self._change(self._normal()):
             return None, set()
         # The first difference may be harmless while another shuffle of the same line is not.
         for other_strategy, other_seed in [r for r in rounds if r != (strategy, seed)][:3]:
@@ -215,8 +252,10 @@ class ScriptCheck:
             worse = self._change(other)
             if worse and other and _rank(worse.severity) > _rank(change.severity):
                 outcome, change, seed, strategy = other, worse, other_seed, other_strategy
-        sites = [s for s in outcome.sites if s["key"] in only]
+        sites = [s for s in outcome.sites if s["key"] in only] or [self.seen[k] for k in culprits]
         note = change.severity
+        if self.calm:
+            note += "; normal runs of this script already differ from each other, without any shuffling"
         if not minimal:
             note += "; the search stopped early, so some of these lines may be innocent"
         finding = Finding(
@@ -226,14 +265,13 @@ class ScriptCheck:
         return finding, set(only)
 
     def _repro(self, sites: list[dict[str, Any]], seed: int, strategy: str) -> str:
-        words = ["anyorder", "run", "--rounds", "1", "--seed", str(seed), "--strategy", strategy]
-        for where in dict.fromkeys(f"{short_path(s['file'])}:{s['line']}" for s in sites):
-            words += ["--only", where]
+        words = ["anyorder", "run", "--rounds=1", f"--seed={seed}", f"--strategy={strategy}"]
+        words += dict.fromkeys(f"--only={short_path(s['file'])}:{s['line']}" for s in sites)
         for flag, values in (("--compare", self.opt.compare), ("--ignore", self.opt.ignore), ("--root", self.opt.roots)):
             for value in values:
-                words += [flag, value]
+                words.append(f"{flag}={value}")
         if self.opt.stdin is not None:
-            words += ["--stdin", self.opt.stdin]
+            words.append(f"--stdin={self.opt.stdin}")
         return f"{_join(words)} {self.opt.command}"
 
     # -- one run -------------------------------------------------------------------------
@@ -272,20 +310,18 @@ class ScriptCheck:
             try:
                 with open(result, encoding="utf-8") as f:
                     data = json.load(f)
-            except (OSError, ValueError):  # killed, or os._exit()
-                data = {"sites": [], "exception": ""}
-                if done.returncode:
-                    data["exception"] = f"the process ended with exit code {done.returncode}"
+            except (OSError, ValueError):
+                raise CannotCheck("Anyorder could not start the script.", _tail(done.stderr)) from None
         for s in data["sites"]:
             self.seen.setdefault(s["key"], s)
         files = self._files()
         return Outcome(
-            done.returncode, done.stdout, done.stderr, files, data["exception"], data["sites"], seconds
+            done.returncode, done.stdout, done.stderr, files, data["exception"], data["sites"], seconds, data["ended"]
         )
 
-    def _change(self, new: "Outcome | None") -> "Change | None":
-        """How this run differs from the first normal run. None if it does not."""
-        old = self.base
+    def _change(self, new: "Outcome | None", old: "Outcome | None" = None) -> "Change | None":
+        """How this run differs from another, by default the first normal run. None if it does not."""
+        old = old or self.base
         if new is None or old is None:
             return None
         if new.code != old.code:

@@ -14,6 +14,7 @@ if __name__ == "__main__" and not getattr(sys.flags, "safe_path", False):
     del sys.path[0]
 
 import atexit
+import importlib.machinery
 import json
 import runpy
 import types
@@ -38,7 +39,9 @@ def main() -> None:
         core.Config(roots=tuple(plan["roots"]), ignore_kinds=tuple(plan["ignore"])),
         mode=plan["mode"], seed=plan["seed"], strategy=plan["strategy"], only=plan["only"],
     )
-    outcome: dict = {"exception": ""}
+    # "ended" stays false if the process is killed or calls os._exit(); no file at all means that
+    # we failed ourselves.
+    outcome: dict = {"exception": "", "ended": False}
     pid = os.getpid()
 
     def save() -> None:
@@ -51,8 +54,13 @@ def main() -> None:
                 json.dump(data, f)
             os.replace(temporary, plan["result"])
 
-    atexit.register(save)  # first in, last out: after threads and the program's own handlers
+    def end() -> None:
+        outcome["ended"] = True
+        save()
+
     install_all()
+    save()
+    atexit.register(end)  # first in, last out: after threads and the program's own handlers
     sys.argv = [plan["target"], *sys.argv[2:]]
     core._active = engine  # until the process ends
     try:
@@ -63,7 +71,8 @@ def main() -> None:
         outcome["exception"] = _last_line(exc)
         if isinstance(exc, KeyboardInterrupt):
             raise
-        sys.excepthook(type(exc), exc, _own_frames_removed(exc.__traceback__))
+        exc.__traceback__ = _own_frames_removed(exc.__traceback__)
+        sys.excepthook(type(exc), exc, exc.__traceback__)
         sys.exit(1)
 
 
@@ -83,7 +92,12 @@ def _run_script(path: str) -> None:
     with open(full, "rb") as f:
         code = compile(f.read(), full, "exec", dont_inherit=True)
     module = types.ModuleType("__main__")
-    module.__dict__.update(__file__=full, __cached__=None, __builtins__=__builtins__)
+    loader = importlib.machinery.SourceFileLoader("__main__", full)
+    module.__dict__.update(__file__=full, __loader__=loader, __builtins__=__builtins__)
+    if sys.version_info < (3, 15):
+        module.__dict__["__cached__"] = None
+    if sys.version_info < (3, 14):
+        module.__dict__["__annotations__"] = {}
     sys.modules["__main__"] = module
     exec(code, module.__dict__)
 

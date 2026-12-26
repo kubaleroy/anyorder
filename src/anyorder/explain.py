@@ -106,11 +106,30 @@ _ALL = (
         'orders.join(users, on="user", maintain_order="left")',
     ),
     Topic(
-        "polars.sort", "Polars sort with ties", "the rows that tie in this sort",
+        "polars.sort-ties", "Polars sort with ties", "the rows that tie in this sort",
         "sort() settles only the order of rows whose key differs. Tied rows may swap unless "
         "maintain_order=True. Another sort column makes the order explicit.",
         'df.sort("score").head(3)',
         'df.sort("score", "id").head(3)',
+    ),
+    Topic(
+        "polars.top_k", "Polars top_k or bottom_k", "the rows of this top_k()",
+        "top_k() and bottom_k() promise which values are the largest or smallest, not the order "
+        "they come in.",
+        'df.top_k(3, by="score")',
+        'df.top_k(3, by="score").sort("score", "id", descending=[True, False])',
+    ),
+    Topic(
+        "polars.sql", "Polars SQL without ORDER BY", "the rows of this SQL query",
+        "Like any SQL query, it promises an order only through ORDER BY.",
+        'pl.sql("SELECT city, SUM(sales) FROM df GROUP BY city").collect()',
+        'pl.sql("SELECT city, SUM(sales) FROM df GROUP BY city ORDER BY city").collect()',
+    ),
+    Topic(
+        "polars.union", "Polars union", "the rows of this union",
+        "union() may interleave the rows of its inputs. concat() keeps them one after the other.",
+        'pl.union([a, b])',
+        'pl.concat([a, b])',
     ),
     Topic(
         "polars.value_counts", "Polars value_counts", "the rows of this value_counts()",
