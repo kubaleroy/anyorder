@@ -15,7 +15,7 @@ import importlib
 
 from .._patch import Patcher
 
-ADAPTERS = ("fs", "sets", "concurrency", "sqlite", "dbapi", "duckdb_", "polars_", "pandas_",
+ADAPTERS = ("warn_level", "fs", "sets", "concurrency", "sqlite", "dbapi", "duckdb_", "polars_", "pandas_",
             "redis_", "mongo_")
 
 _installed: Patcher | None = None
