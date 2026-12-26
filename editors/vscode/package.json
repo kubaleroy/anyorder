@@ -1,0 +1,82 @@
+{
+  "name": "anyorder",
+  "displayName": "Anyorder",
+  "description": "Shows the Python line that relied on an order nobody promised: SQL without ORDER BY, directory listings, sets, Polars.",
+  "version": "0.1.0",
+  "publisher": "anyorder",
+  "private": true,
+  "license": "SEE LICENSE IN LICENSE",
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Testing", "Linters"],
+  "keywords": ["python", "pytest", "flaky", "order", "sql", "polars"],
+  "main": "./out/src/extension.js",
+  "activationEvents": ["onLanguage:python", "workspaceContains:.anyorder.json"],
+  "extensionKind": ["workspace"],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Existing reports are shown. Running tests needs a trusted workspace.",
+      "restrictedConfigurations": ["anyorder.interpreter", "anyorder.args"]
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      { "command": "anyorder.testWorkspace", "title": "Test Workspace", "category": "Anyorder" },
+      { "command": "anyorder.testFile", "title": "Test Current File", "category": "Anyorder" },
+      { "command": "anyorder.testAtCursor", "title": "Test at Cursor", "category": "Anyorder" },
+      { "command": "anyorder.loadReport", "title": "Load JSON Report...", "category": "Anyorder" },
+      { "command": "anyorder.runRepro", "title": "Reproduce Failure in Terminal", "category": "Anyorder" },
+      { "command": "anyorder.copyRepro", "title": "Copy Command That Reproduces Failure", "category": "Anyorder" },
+      { "command": "anyorder.clear", "title": "Clear Results", "category": "Anyorder" },
+      { "command": "anyorder.showOutput", "title": "Show Output", "category": "Anyorder" }
+    ],
+    "menus": {
+      "commandPalette": [
+        { "command": "anyorder.testWorkspace", "when": "isWorkspaceTrusted" },
+        { "command": "anyorder.testFile", "when": "isWorkspaceTrusted && editorLangId == python" },
+        { "command": "anyorder.testAtCursor", "when": "isWorkspaceTrusted && editorLangId == python" },
+        { "command": "anyorder.runRepro", "when": "isWorkspaceTrusted" }
+      ],
+      "editor/context": [
+        { "command": "anyorder.testAtCursor", "when": "isWorkspaceTrusted && editorLangId == python", "group": "z_anyorder@1" }
+      ]
+    },
+    "configuration": {
+      "title": "Anyorder",
+      "properties": {
+        "anyorder.interpreter": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "markdownDescription": "Python that has Anyorder and your test dependencies. Empty: the interpreter chosen in the Python extension, then `.venv` or `venv` in the folder, then `python3`."
+        },
+        "anyorder.args": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "scope": "resource",
+          "markdownDescription": "More arguments for `anyorder test`, for example `[\"--rounds\", \"5\"]`. Pytest arguments work too."
+        },
+        "anyorder.reportFile": {
+          "type": "string",
+          "default": ".anyorder.json",
+          "scope": "resource",
+          "markdownDescription": "JSON report, relative to the workspace folder, that is loaded and watched. `pytest --anyorder --anyorder-json=.anyorder.json` writes one. Empty: watch nothing."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "topics": "python3 scripts/topics.py",
+    "test": "npm run build && node --test out/test/*.test.js",
+    "package": "npm run build && vsce package --no-dependencies --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "1.90.0",
+    "@vscode/vsce": "^4.1.1",
+    "typescript": "^5.9.0"
+  }
+}
