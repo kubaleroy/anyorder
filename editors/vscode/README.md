@@ -1,6 +1,6 @@
 # Anyorder for VS Code
 
-[Anyorder](../../README.md) reruns passing tests with every result of unspecified order shuffled, and names
+Anyorder reruns passing tests with every result of unspecified order shuffled, and names
 the line that relied on it. This extension shows that line in the editor.
 
 ![A query without ORDER BY, marked, with the two tests that break](images/screenshot.png)

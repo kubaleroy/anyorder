@@ -71,7 +71,7 @@
     "build": "tsc -p .",
     "topics": "python3 scripts/topics.py",
     "test": "npm run build && node --test out/test/*.test.js",
-    "package": "npm run build && vsce package --no-dependencies --allow-missing-repository"
+    "package": "npm run build && vsce package --no-dependencies --allow-missing-repository --no-rewrite-relative-links"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
