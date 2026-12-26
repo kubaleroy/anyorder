@@ -1,0 +1,53 @@
+from anyorder import core
+from anyorder.search import minimize
+
+
+def engine(**kw):
+    return core.Engine(core.Config(roots=(__file__.rsplit("/", 1)[0],)), **kw)
+
+
+def test_record_changes_nothing_and_notes_the_line():
+    e = engine()
+    assert e.order("x.y", [1, 2, 3]) is None
+    (stats,) = e.sites.values()
+    assert stats.site.source.startswith("assert e.order(")
+    assert (stats.events, stats.permuted, stats.max_items) == (1, 0, 3)
+
+
+def test_shuffle_is_deterministic_and_never_identity():
+    def run(seed):
+        e = engine(mode="shuffle", seed=seed)
+        return [e.order("x", "ab") for _ in range(5)] + [e.order("x", range(9)) for _ in range(5)]
+
+    assert run(1) == run(1) != run(2)
+    assert all(sorted(p) == list(range(len(p))) != p for p in run(3))
+
+
+def test_reverse_and_ties():
+    e = engine(mode="shuffle", strategy="reverse")
+    assert e.order("x", "abcd") == [3, 2, 1, 0]
+    assert e.order("x", "abcd", ties=[1, 1, 2, 2]) == [1, 0, 3, 2]
+    assert e.order("x", "abcd", ties=[1, 2, 3, 4]) is None
+
+
+def test_only_ignore_comment_and_kinds():
+    e = engine(mode="shuffle", only=set())
+    assert e.order("x", "ab") is None
+    e = engine(mode="shuffle")
+    assert e.order("x", "ab") is None  # anyorder: ignore
+    e.config.ignore_kinds = ("fs",)
+    assert e.order("fs.listdir", "ab") is None and e.order("fsx", "ab")
+
+
+def test_paused():
+    with core.activate(engine()) as e:
+        assert core.current() is e
+        with core.paused():
+            assert core.current() is None
+    assert core.current() is None
+
+
+def test_minimize_single_and_pair():
+    keys = [str(i) for i in range(20)]
+    assert minimize(keys, lambda s: "13" in s) == (["13"], True)
+    assert minimize(keys, lambda s: {"3", "17"} <= s, budget=200) == (["3", "17"], True)

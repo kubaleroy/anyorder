@@ -1,0 +1,36 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "anyorder"
+version = "0.1.0"
+description = "Shuffles every result whose order was never promised, and names the line that relied on it."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = []
+keywords = ["pytest", "flaky", "testing", "polars", "sql", "order by", "nondeterminism"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Framework :: Pytest",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development :: Testing",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-xdist", "polars", "duckdb", "pandas", "sqlalchemy", "django", "psycopg[binary]"]
+
+[project.entry-points.pytest11]
+anyorder = "anyorder.pytest_plugin"
+
+[project.scripts]
+anyorder = "anyorder.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/anyorder"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p pytester"
