@@ -336,6 +336,8 @@ def _timer(item: pytest.Item) -> Iterator[None]:
 def _outcome(reports: list[pytest.TestReport], engine: core.Engine) -> Outcome:
     sites = {key: stats.to_dict() for key, stats in engine.sites.items()}
     failed = next((r for r in reports if r.failed), None)
+    if failed is not None and engine.spoiled:
+        return Outcome("error", engine.spoiled, failed.longreprtext, sites)
     if failed is not None:
         return Outcome("failed", _error_line(failed), failed.longreprtext, sites)
     for report in reports:

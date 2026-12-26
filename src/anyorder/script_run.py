@@ -317,6 +317,8 @@ class ScriptCheck:
                     data = json.load(f)
             except (OSError, ValueError):
                 raise CannotCheck("Anyorder could not start the script.", _tail(done.stderr)) from None
+        if data.get("spoiled"):
+            return None
         for s in data["sites"]:
             if is_exact(s["key"]):
                 continue

@@ -173,6 +173,9 @@ class Engine:
         self.strategy = strategy
         self.only = None if only is None else frozenset(only)
         self.sites: dict[str, SiteStats] = {}
+        # Set by an adapter when shuffling showed in something other than an order, such as a
+        # query plan the program printed. A failure of this run then proves nothing.
+        self.spoiled = ""
         self._lock = threading.RLock()
 
     # -- adapters call these -------------------------------------------------------------

@@ -637,3 +637,64 @@ def test_undo_restores_everything():
     assert pl.DataFrame.unique is not before
     patch.undo()
     assert pl.DataFrame.unique is before
+
+
+# -- plans are not results ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        lambda: DF.lazy().group_by("k").agg(pl.len()).explain(),
+        lambda: str(DF.lazy().join(DF.lazy(), on="k")),
+        lambda: DF.lazy().sort("k").select("v").serialize(),
+        lambda: str(pl.col("k").unique()),
+        lambda: repr(pl.col("k").sort_by("g")),
+        lambda: pl.col("k").unique().meta.eq(pl.col("k").unique()),
+        lambda: pl.col("k").unique().meta == pl.col("k").unique(),
+    ],
+)
+def test_reading_a_plan_spoils_the_run(read):
+    eng = engine()
+    with activate(eng):
+        read()
+    assert "query plan" in eng.spoiled
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        lambda: DF.lazy().filter(pl.col("k") > 1).explain(),
+        lambda: DF.lazy().unique(maintain_order=True).explain(),
+        lambda: (DF.unique(), DF.lazy().explain()),
+        lambda: DF.lazy().unique().collect(),
+        lambda: pytest.importorskip("_pytest._io.saferepr").saferepr(pl.col("k").unique()),
+    ],
+)
+def test_other_runs_are_not_spoiled(read):
+    eng = engine()
+    with activate(eng):
+        read()
+    assert eng.spoiled == ""
+
+
+def test_a_plan_read_while_recording_is_fine():
+    eng = engine(mode="record")
+    with activate(eng):
+        DF.lazy().unique().explain()
+    assert eng.spoiled == "" and eng.sites
+
+
+def test_a_test_that_compares_plans_is_not_blamed(pytester):
+    pytester.makepyfile(
+        """
+        import polars as pl
+
+        def test_plan():
+            plan = pl.LazyFrame({"a": [1, 2, 3]}).unique().explain()
+            assert "SORT" not in plan and "maintain_order: false" in plan.lower()
+        """
+    )
+    result = pytester.runpytest_subprocess("--anyorder", "-v")
+    result.assert_outcomes(passed=1)
+    result.stdout.fnmatch_lines(["*query plan*"])

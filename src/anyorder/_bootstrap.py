@@ -48,7 +48,7 @@ def main() -> None:
         if os.getpid() != pid:  # a forked child
             return
         with core.paused():
-            data = {**outcome, "sites": [s.to_dict() for s in list(engine.sites.values())]}
+            data = {**outcome, "spoiled": engine.spoiled, "sites": [s.to_dict() for s in list(engine.sites.values())]}
             temporary = plan["result"] + ".part"
             with open(temporary, "w", encoding="utf-8") as f:
                 json.dump(data, f)

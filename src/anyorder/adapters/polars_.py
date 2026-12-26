@@ -21,12 +21,16 @@ import functools
 import inspect
 import re
 import sys
+import weakref
 from typing import Any, Callable, Iterable, NamedTuple, Sequence
 
 from .._patch import Patcher
 from ..core import Engine, Site, current
 
 _TMP = "__anyorder_"
+_PLAN_READ = "the program reads a query plan, which Anyorder's own sort nodes change"
+# These show plans and expressions in messages: polars itself, and pytest in a failure report.
+_PLAN_SHOWERS = ("polars", "_pytest", "pytest", "reprlib", "pprint", "traceback", "anyorder")
 _SORT_FIX = 'sort the result: .sort("key")'
 
 
@@ -118,6 +122,7 @@ class _Adapter:
     def __init__(self, pl: Any, patch: Patcher) -> None:
         self.pl = pl
         self.patch = patch
+        self.planned: weakref.WeakSet[Engine] = weakref.WeakSet()  # they changed a lazy plan or an Expr
 
     def install(self) -> None:
         pl = self.pl
@@ -135,6 +140,14 @@ class _Adapter:
         for owner in (pl, pl.SQLContext, pl.DataFrame, pl.LazyFrame, pl.Series):
             self._wrap(owner, "execute" if owner is pl.SQLContext else "sql", self._sql)
         self._wrap_classmethod(pl.SQLContext, "execute_global", self._sql)
+        for name in ("explain", "show_graph", "serialize", "__str__"):
+            self._wrap(pl.LazyFrame, name, self._plan_reader)
+        for name in ("__str__", "__repr__"):
+            self._wrap(pl.Expr, name, self._plan_reader)
+        meta = _return_class("polars.expr.meta", "ExprMetaNameSpace")
+        for name in ("__eq__", "__ne__", "eq", "ne", "serialize", "tree_format", "show_graph", "pop"):
+            if meta is not None:
+                self._wrap(meta, name, self._plan_reader)
 
     # -- patching ----------------------------------------------------------------------------
 
@@ -150,12 +163,31 @@ class _Adapter:
             wrapper = functools.wraps(raw.__func__)(make(raw.__func__))
             self.patch.setattr(owner, name, classmethod(wrapper))
 
+    def _plans(self, engine: Engine) -> None:
+        """Note that a lazy plan or an expression is not what the program wrote."""
+        if engine.mode == "shuffle":
+            self.planned.add(engine)
+
+    def _plan_reader(self, original: Any) -> Any:
+        """For what shows a plan instead of running it: the program would see our changes."""
+
+        def reader(*args: Any, **kwargs: Any) -> Any:
+            engine = current()
+            if engine is not None and engine in self.planned and not engine.spoiled:
+                caller = sys._getframe(1).f_globals.get("__name__") or ""
+                if caller.partition(".")[0] not in _PLAN_SHOWERS:
+                    engine.spoiled = _PLAN_READ
+            return original(*args, **kwargs)
+
+        return reader
+
     # -- shuffling ---------------------------------------------------------------------------
 
     def _shuffled(self, call: _Call, kind: str, result: Any, fix: str, detail: str = "") -> Any:
         """Permute all rows of a frame or Series."""
         pl, engine = self.pl, call.engine
         if isinstance(result, pl.LazyFrame):
+            self._plans(engine)
             seed = engine.event_seed(kind, fix=fix, detail=detail, site=call.site)
             # Not LazyFrame.reverse() for "reverse": it can lose the inner type of a List column.
             return result if seed is None else result.sort(self._random_key(engine, seed))
@@ -250,6 +282,7 @@ class _Adapter:
             if flags is None:
                 return original(frame, *by, **kwargs)
             engine, site = call
+            self._plans(engine)
             seed = engine.event_seed(kind, site=site, fix=_tie_fix(by))
             if seed is None:
                 return original(frame, *by, **kwargs)
@@ -328,6 +361,7 @@ class _Adapter:
             if flags is None:
                 return original(expr, *by, **kwargs)
             engine, site = call
+            self._plans(engine)
             seed = engine.event_seed(kind, site=site, fix=_tie_fix(by))
             if seed is None:
                 return original(expr, *by, **kwargs)
@@ -345,7 +379,7 @@ class _Adapter:
 
     def _eager_groups(self) -> None:
         kind = "polars.group_by"
-        cls = _return_class(self.pl, "DataFrame", "GroupBy")
+        cls = _return_class("polars.dataframe.group_by", "GroupBy")
         if cls is None:
             return
         adapter = self
@@ -453,7 +487,7 @@ class _Adapter:
 
     def _lazy_groups(self) -> None:
         kind = "polars.group_by"
-        cls = _return_class(self.pl, "LazyFrame", "LazyGroupBy")
+        cls = _return_class("polars.lazyframe.group_by", "LazyGroupBy")
         if cls is None:
             return
         adapter = self
@@ -466,6 +500,7 @@ class _Adapter:
                     return original(frame, *by, **kwargs)
                 by = _reusable(by)
                 keys = adapter._plain_keys(by, kwargs)
+                adapter._plans(call.engine)
                 if call.shuffling:
                     kwargs["maintain_order"] = True
                 groups = original(frame, *by, **kwargs)
@@ -627,6 +662,7 @@ class _Adapter:
                 if stable and call.shuffling:
                     kwargs["maintain_order"] = True
                 result = original(expr, *args, **kwargs)
+                self._plans(call.engine)
                 seed = call.engine.event_seed(kind, fix=fix, site=call.site)
                 if seed is None:
                     return result
@@ -697,9 +733,8 @@ def _column_fix(name: str) -> str:
     return "add .sort(descending=True)" if name.startswith("top") else "add .sort()"
 
 
-def _return_class(pl: Any, frame: str, name: str) -> Any:
-    module = sys.modules.get(f"polars.{frame.lower()}.group_by")
-    return getattr(module, name, None)
+def _return_class(module: str, name: str) -> Any:
+    return getattr(sys.modules.get(module), name, None)
 
 
 def _flat(by: tuple) -> list:
