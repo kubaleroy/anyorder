@@ -1123,3 +1123,39 @@ def test_carried_args():
     assert carried_args(["--cov", "tests", "-q"], ["tests"]) == ["-q"]
 
 
+
+
+def test_django_test_case_reruns_in_process(pytester):
+    pytest.importorskip("django")
+    pytester.makeconftest(
+        """
+        import django
+        from django.conf import settings
+        from anyorder import _checking
+
+        settings.configure(DATABASES={"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}})
+        django.setup()
+
+        def no_child(*a, **k):
+            raise AssertionError("started a new process")
+
+        import subprocess
+        subprocess.run = subprocess.Popen = no_child
+        """
+    )
+    pytester.makepyfile(
+        """
+        import os
+        from django.test import TestCase
+
+        class Tests(TestCase):
+            def test_ok(self):
+                assert len(os.listdir("/")) > 1
+
+            def test_bad(self):
+                assert os.listdir("/") == NATURAL
+
+        NATURAL = os.listdir("/")
+        """
+    )
+    pytester.runpytest_subprocess("--anyorder", "-p", "no:django").assert_outcomes(passed=1, failed=1)

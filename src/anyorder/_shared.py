@@ -17,6 +17,8 @@ import pytest
 _MAX_ITEMS = {2: 200, 1: 20}  # by depth; of longer ones only the length is compared
 _SCALARS = (int, float, complex, bool, str, bytes, type(None))
 _MAPPINGS = (dict, collections.defaultdict, collections.OrderedDict, collections.Counter)
+# Django's test case sets these on the class anew before every test.
+_DJANGO_RESETS = {"client", "async_client", "atomics"}
 _SEQUENCES = (list, set, bytearray, collections.deque)
 
 
@@ -56,7 +58,12 @@ class SharedState:
         return found
 
     def _names(self, owner: Any) -> dict[str, Any]:
-        return {k: self._state(v, 2) for k, v in list(vars(owner).items()) if not k.startswith(("__", "@"))}
+        reset = _DJANGO_RESETS if hasattr(owner, "_pre_setup") else ()
+        return {
+            k: self._state(v, 2)
+            for k, v in list(vars(owner).items())
+            if k not in reset and not k.startswith(("__", "@"))
+        }
 
     def _state(self, value: Any, depth: int) -> Any:
         """Something that differs if the value was changed. It keeps no reference to objects.
