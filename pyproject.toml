@@ -40,3 +40,6 @@ packages = ["src/anyorder"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-p pytester"
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "docs", "README.md", "LICENSE"]
