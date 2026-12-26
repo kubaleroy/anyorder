@@ -334,7 +334,8 @@ class Runner implements vscode.Disposable {
         (_, cancel) => this.execute(folder, target, cancel),
       );
     } catch (e) {
-      this.complain(`Anyorder could not start: ${e instanceof Error ? e.message : e}`);
+      const { code, path: file, message: text } = e as NodeJS.ErrnoException;
+      this.complain(code === "ENOENT" && file ? `There is no Python at ${file}. Set anyorder.interpreter.` : `Anyorder could not start: ${text}`);
     } finally {
       this.busy = false;
     }
