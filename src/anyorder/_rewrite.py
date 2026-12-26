@@ -160,11 +160,13 @@ class _Scope:
     passed: name -> callees that were handed the value and may have read its natural order in
         code that is not rewritten. The runtime then does not start shuffling that set here.
     listlike: names used as only a list, deque or dict can be, so `.pop()` need not be wrapped.
+    methods: name -> its methods that are called. They may read the sets that are its attributes.
     private: local names that hold only sets made here and that no other code gets to see.
     """
 
     def __init__(self, root: ast.AST) -> None:
         self.passed: dict[str, list[str]] = {}
+        self.methods: dict[str, list[str]] = {}
         self.listlike: set[str] = set()
         self._made: set[str] = set()
         self._leaked: set[str] = set()
@@ -199,10 +201,16 @@ class _Scope:
             else:
                 self._look_call(node, node.func)
         elif isinstance(node, ast.Assign):
+            if any(isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Slice) for t in node.targets):
+                self._note_passed(node.value, "?")  # a[:] = s reads s, and only a knows how
             if isinstance(node.value, ast.Attribute):
                 self._pytest_funcs.setdefault(dotted(node.targets[0]) or "", []).append(node.value)
             elif not _may_be_set(node.value) and not isinstance(node.value, ast.Constant):
                 self._note_listlike(node.targets[0])
+        elif isinstance(node, (ast.Dict, ast.List)):
+            # Who gets the container may read the set in it: json.dumps({"tags": s}, default=list).
+            for part in node.values if isinstance(node, ast.Dict) else node.elts:
+                self._note_passed(part, "?")
         elif isinstance(node, ast.Subscript):
             self._note_listlike(node.value)
         elif isinstance(node, ast.Attribute):
@@ -224,9 +232,16 @@ class _Scope:
         if name:
             self.listlike.add(name)
 
+    def _note_passed(self, node: ast.expr, callee: str) -> None:
+        name = dotted(node)
+        if name and callee not in self.passed.setdefault(name, []):
+            self.passed[name].append(callee)
+
     def _look_call(self, node: ast.Call, func: ast.expr) -> None:
         callee = dotted(func) or "?"
         if isinstance(func, ast.Attribute):
+            if isinstance(func.value, ast.Name) and func.value.id not in ("self", "cls"):
+                self.methods.setdefault(func.value.id, []).append(callee)
             if func.attr == "pop" and node.args:
                 self._note_listlike(func.value)
             known = func.attr in _BORROWING_METHODS or func.attr in _STORING_METHODS or func.attr.startswith("assert")
@@ -244,9 +259,7 @@ class _Scope:
             elif isinstance(arg, ast.Dict):
                 todo.extend(arg.values)
             else:
-                name = dotted(arg)
-                if name and callee not in self.passed.setdefault(name, []):
-                    self.passed[name].append(callee)
+                self._note_passed(arg, callee)
 
     def _makes(self, node: ast.Name) -> bool:
         parent = self._parents.get(node)
@@ -292,6 +305,7 @@ class _Rewriter(ast.NodeTransformer):
         self.lines = lines
         self.changed = False
         self.ignored = {i for i, line in enumerate(lines, 1) if _IGNORE.search(line)}
+        self._pytest_names: dict[str, str] = {}  # what pytest's variables hold at this point: @py_assert1 = x.tags
         self._order_free: set[ast.AST] = set()  # comprehensions whose own order cannot be seen
 
     def run(self, tree: ast.Module) -> None:
@@ -316,8 +330,13 @@ class _Rewriter(ast.NodeTransformer):
 
     def _info(self, value: ast.expr, line: int, fix: str = "") -> "tuple[Any, ...]":
         """What the runtime needs: line, suggested fix, callees that may have read the set."""
-        passed = self.scope.passed.get(dotted(value) or "")
-        return (line, fix or f"sort it: sorted({self._text(value)})", tuple(passed) if passed else None)
+        name = dotted(value) or ""
+        name = self._pytest_names.get(name, name)
+        passed = list(self.scope.passed.get(name, ()))
+        owner = name.partition(".")[0]
+        if owner != name:  # json.dumps(order) and order.to_json() may read order.tags
+            passed += self.scope.passed.get(owner, []) + self.scope.methods.get(owner, [])
+        return (line, fix or f"sort it: sorted({self._text(value)})", tuple(dict.fromkeys(passed)) or None)
 
     def _helper(self, name: str, at: ast.expr, *args: ast.expr, info: Any) -> ast.Call:
         self.changed = True
@@ -425,6 +444,9 @@ class _Rewriter(ast.NodeTransformer):
         if unpacks and any(_takes_many(t) for t in node.targets):
             node.value = self._iterated(node.value)
         else:
+            target = node.targets[0]
+            if isinstance(target, ast.Name) and target.id.startswith("@py_assert"):
+                self._pytest_names[target.id] = dotted(node.value) or target.id
             node.value = self.visit(node.value)
         self._visit_list(node.targets)
         return node
@@ -506,9 +528,9 @@ class _Rewriter(ast.NodeTransformer):
                 inner = args[0].args  # type: ignore[attr-defined]
                 self._visit_list(inner)
                 return node
-        if name.startswith("@py_assert") and len(args) <= 1:
+        if name.startswith("@py_assert"):
             # pytest splits `", ".join(s)` in an assert into f = ", ".join; f(s).
-            return self._wrap_callee(node, args[:1])
+            return self._wrap_callee(node, args)
         shown = [name in SHOWN and self._shown(a) for a in args]
         wrap = [i in self._ordered_args(name, node) and _may_be_set(a) for i, a in enumerate(args)]
         if any(shown) or any(wrap):
@@ -570,6 +592,8 @@ class _Rewriter(ast.NodeTransformer):
         elif attr in POOL_METHODS and len(args) > 1:
             if any(_may_be_set(a) and not isinstance(a, ast.Starred) for a in args[1:]):
                 return self._wrap_callee(node, args[1:])
+        elif attr == "from_iterable":
+            return self._wrap_callee(node, [])
         elif isinstance(func.value, ast.Name) and func.value.id in LIBRARY_ROOTS:
             if any(_may_be_set(args[i]) for i in self._ordered_args(attr, node)):
                 return self._wrap_callee(node, args)

@@ -9,7 +9,7 @@ One order per set: while a set is unmodified, all reads give the same order, bec
 does so and code that pairs `list(s)` with `[f(x) for x in s]` relies on it. The line that reads
 a set first therefore decides for it, also when a search enables only some lines: a mix of
 natural and shuffled reads of one set would break correct code. `refine` finds the guilty
-reader afterwards.
+reader afterwards. Sets with equal content get the same permutation, see `_content`.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ import builtins
 import collections
 import copy
 import functools
+import hashlib
 import heapq
 import importlib.util
 import itertools
@@ -38,6 +39,8 @@ from .._patch import Patcher
 KIND, POP, REPR = "set.iter", "set.pop", "set.repr"
 EXACT = "!"  # "set.iter!@file:line": shuffle at this line only, whichever line read the set first
 MAX_READERS = 20
+MAX_CONTENT = 1000
+_PLAIN = {int, str, bytes, bool, type(None)}
 
 _ITERATING = {
     id(f)
@@ -45,8 +48,15 @@ _ITERATING = {
         list, tuple, dict, enumerate, sum, iter, zip, map, filter, sorted, min, max,
         collections.deque, collections.Counter, collections.OrderedDict, functools.reduce,
         heapq.nlargest, heapq.nsmallest,
-        *(getattr(itertools, n) for n in vars(itertools) if not n.startswith("_")),
+        *(getattr(itertools, n) for n in vars(itertools) if not n.startswith("_") and n not in ("repeat", "count")),
     )
+}  # fmt: skip
+# The arguments that these iterate, from and up to. The others may be sets that are kept as they are.
+_ONLY = {
+    **{id(f): (0, 1) for f in (list, tuple, dict, enumerate, sum, iter, itertools.islice,
+                               itertools.accumulate, collections.deque, collections.Counter)},
+    **{id(f): (1, 2) for f in (functools.reduce, filter, itertools.starmap, itertools.takewhile,
+                               itertools.dropwhile, itertools.filterfalse, heapq.nlargest, heapq.nsmallest)},
 }  # fmt: skip
 _SHOWING = {id(f) for f in (str, repr, ascii, print, format)}
 _JOINERS = (str, bytes, bytearray)
@@ -119,13 +129,25 @@ class _Read:
         self.site, self.fix, self.wary = site, fix, wary
 
 
+def _content(items: list[Any]) -> "str | None":
+    """Names the content of a set of plain values, for a salt that equal sets share.
+
+    Two sets with equal content nearly always iterate alike in CPython, a copy above all, and
+    code that numbers the parts of both in parallel works. None: the items could run user code.
+    """
+    if len(items) > MAX_CONTENT or not all(type(x) in _PLAIN for x in items):
+        return None
+    text = "\0".join(sorted(map(repr, items)))
+    return f"set:{hashlib.sha256(text.encode('utf-8', 'surrogatepass')).hexdigest()[:16]}"
+
+
 def _permutation(engine: core.Engine, s: Any, raw: list[Any], read: _Read) -> "list[int] | None":
     state, site = _state(engine), read.site
     ids = [id(x) for x in raw]
     order = state.orders.get(id(s))
     if order is None or order.ref() is not s or order.ids != ids:
         state.counts[site.key] += 1
-        salt = f"{site.key}#{state.counts[site.key]}"
+        salt = _content(raw) or f"{site.key}#{state.counts[site.key]}"
         decider = None if read.wary else site
         order = _remember(state.orders, s, lambda ref: _Order(ref, ids, decider, salt))
         if not read.wary:
@@ -335,6 +357,8 @@ def fn(f: Any, info: Any) -> Any:
             start = 0 if isinstance(owner, (list, collections.deque)) else None
         elif name == "fromkeys":
             start = 0 if isinstance(owner, type) and issubclass(owner, dict) else None
+        elif name == "from_iterable" and owner is itertools.chain:
+            return functools.partial(_chained, f, info, sys._getframe(1))
         else:
             start = 0 if id(f) in _ITERATING else None
     elif t is types.MethodType:
@@ -343,16 +367,27 @@ def fn(f: Any, info: Any) -> Any:
         start = 0 if id(f) in _ITERATING else None
     if start is None:
         return f
+    start, stop = _ONLY.get(id(f), (start, None))
     frame = sys._getframe(1)
 
     def call(*args: Any, **kwargs: Any) -> Any:
-        return f(
-            *args[:start],
-            *(_stand_in(_Shuffled, a, KIND, info, frame) if type(a) in (set, frozenset) else a for a in args[start:]),
-            **kwargs,
-        )
+        read = [
+            _stand_in(_Shuffled, a, KIND, info, frame) if type(a) in (set, frozenset) else a for a in args[start:stop]
+        ]
+        return f(*args[:start], *read, *(() if stop is None else args[stop:]), **kwargs)
 
     return call
+
+
+def _chained(f: Any, info: Any, frame: Any, *args: Any) -> Any:
+    """chain.from_iterable(sets): reads what it is given and also each item of it."""
+    if len(args) != 1:
+        return f(*args)
+
+    def read(x: Any) -> Any:
+        return _stand_in(_Shuffled, x, KIND, info, frame) if type(x) in (set, frozenset) else x
+
+    return f(map(read, read(args[0])))
 
 
 def _stand_in(cls: Any, x: Any, kind: str, info: Any, frame: Any = None) -> Any:
@@ -371,18 +406,20 @@ def _read(kind: str, info: Any, frame: Any) -> "_Read | None":
     with core.own_io():
         path = os.path.abspath(code.co_filename)
     site = core.Site(kind, path, line, code.co_name)
-    wary = passed is not None and not all(_is_rewritten(name, frame.f_globals, engine) for name in passed)
+    wary = passed is not None and not all(_is_rewritten(name, frame, engine) for name in passed)
     return _Read(site, fix, wary)
 
 
-def _is_rewritten(name: str, namespace: dict[str, Any], engine: core.Engine) -> bool:
+def _is_rewritten(name: str, frame: Any, engine: core.Engine) -> bool:
     """Whether the function that a dotted name means is user code, so its reads were seen."""
     root, *attrs = name.split(".")
-    obj = namespace.get(root)
+    obj = frame.f_locals.get(root, frame.f_globals.get(root))
     for attr in attrs:
-        if not isinstance(obj, (types.ModuleType, type)):
-            return False
-        obj = vars(obj).get(attr)
+        if isinstance(obj, types.ModuleType):
+            obj = vars(obj).get(attr)
+        else:
+            cls = obj if isinstance(obj, type) else type(obj)
+            obj = next((vars(c)[attr] for c in cls.__mro__ if attr in vars(c)), None)
     obj = getattr(obj, "__func__", obj)
     if not isinstance(obj, (types.FunctionType, type)):
         return False

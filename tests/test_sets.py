@@ -203,10 +203,10 @@ def test_same_set_same_order_until_modified(program):
 
 
 def test_deterministic_per_seed(program):
-    source = "got = [list(set(range(30))) for _ in range(3)]"
+    source = "got = [list(set(range(i, 30))) for i in range(3)]"
     runs = [program(source, strategy="random", seed=n)["got"] for n in (1, 1, 2)]
     program.count -= 0
-    assert runs[0][0] != runs[0][1]
+    assert [x - 1 for x in runs[0][1]] != runs[0][0][:29]
     # The path is part of the seed, so run the same file twice.
     code = sets.compile_source(source, program.path)
     again = []
@@ -709,3 +709,103 @@ def test_pytest_modules_and_conftest(tmp_path):
     plain = run()
     assert "SITE" not in plain and "2 passed" in plain
     assert len(list((root / "__pycache__").iterdir())) == 4
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_equal_sets_are_permuted_alike(program, seed):
+    """networkx's ISMAGS numbers the parts of a set and of its copy in parallel."""
+    source = """
+    s = {3, 1, 4, 15, 9, 2, 6}
+    natural = [*map(str, iter(s))]  # anyorder: ignore
+    a = [x for x in s]
+    b = [x for x in s.copy()]
+    c = list(frozenset(s))
+    other = list({x + 100 for x in s})
+    """
+    found = program(source, strategy="random", seed=seed)
+    assert found["a"] == found["b"] == found["c"] != list(map(int, found["natural"]))
+    assert len(found["other"]) == 7
+
+
+# -- sets that other code reads too ------------------------------------------------------------
+
+COMMON = """
+    import functools, itertools, json, operator, types
+    from concurrent.futures import ThreadPoolExecutor
+    from library import Base
+
+    def make():
+        return {"alpha", "beta", "gamma", "delta"}
+"""
+
+RIGHT = {
+    "two arguments in an assert": """
+        s = make()
+        assert list(itertools.combinations(s, 2))[0] == tuple(list(s)[:2])
+        assert functools.reduce(operator.add, s) == "".join(s)
+        assert [*itertools.islice(s, 2)] == list(s)[:2]
+        with ThreadPoolExecutor(2) as pool:
+            assert list(pool.map(str.upper, s)) == [x.upper() for x in s]""",
+    "from_iterable": """
+        s = make()
+        assert list(itertools.chain.from_iterable([s])) == list(s)
+        several = [s]
+        assert list(s) == list(itertools.chain.from_iterable(several))
+        assert list(itertools.chain.from_iterable({frozenset("a")})) == ["a"]""",
+    "sets that are not read": """
+        s = {1, 2}
+        assert next(itertools.repeat({1, 2})) == s
+        assert functools.reduce(operator.or_, [{3}], {1, 2}) == {1, 2, 3}""",
+    "slice": """
+        s, items = make(), []
+        items[:] = s
+        assert items == list(s)""",
+    "container": """
+        s = make()
+        data = {"tags": s}
+        assert json.dumps(data, default=list) == json.dumps({"tags": list(s)})""",
+    "attribute read by its owner": """
+        class Thing(Base):
+            pass
+        thing = Thing(make())
+        assert thing.dump() == list(thing.tags)""",
+    "attribute": """
+        thing = types.SimpleNamespace(tags=make())
+        assert json.dumps(vars(thing), default=list) == json.dumps({"tags": [t for t in thing.tags]})""",
+}
+
+
+@pytest.mark.parametrize("name", RIGHT)
+def test_correct_tests_pass_with_shuffled_sets(pytester, tmp_path_factory, monkeypatch, name):
+    library = tmp_path_factory.mktemp("library")
+    (library / "library.py").write_text(
+        "class Base:\n    def __init__(self, tags): self.tags = tags\n    def dump(self): return list(self.tags)\n"
+    )
+    monkeypatch.setenv("PYTHONPATH", str(library))
+    monkeypatch.setenv("PYTHONHASHSEED", "3")
+    pytester.makepyfile(textwrap.dedent(COMMON) + "\ndef test_it():" + RIGHT[name].replace("\n        ", "\n    "))
+    pytester.runpytest_subprocess("--anyorder").assert_outcomes(passed=1)
+
+
+def test_objects_with_methods_of_their_own_are_still_shuffled(pytester):
+    pytester.makepyfile(
+        """
+        class Order:
+            def __init__(self):
+                self.tags = {"alpha", "beta", "gamma", "delta"}
+
+            def save(self):
+                pass
+
+        def test_it(tmp_path):
+            order = Order()
+            order.save()
+            log = tmp_path / "log"
+            first = [t for t in order.tags]
+            known = KNOWN.setdefault("x", first)
+            assert first == known
+
+        KNOWN = {}
+        """
+    )
+    pytester.runpytest_subprocess("--anyorder").assert_outcomes(failed=1)
