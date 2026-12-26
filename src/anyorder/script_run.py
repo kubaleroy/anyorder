@@ -237,7 +237,7 @@ class ScriptCheck:
 
         if not keys:
             return None, set()
-        culprits, minimal = minimize(keys, fails)
+        culprits, minimal = minimize(keys, fails, salts={k: self.seen[k].get("salts", ()) for k in keys if k in self.seen})
         only = frozenset(culprits)
         self.progress("confirming")
         outcome = self._run("shuffle", seed, strategy, only)

@@ -7,6 +7,7 @@ and answers with a deterministic permutation or with None ("leave it alone").
 
 from __future__ import annotations
 
+import hashlib
 import linecache
 import os
 import random
@@ -22,6 +23,7 @@ from typing import Any, Hashable, Iterator, Sequence
 _PKG_DIR = os.path.dirname(os.path.abspath(__file__)) + os.sep
 _IGNORE_RE = re.compile(r"#\s*anyorder:\s*ignore\b", re.I)
 MAX_SAMPLE = 6
+MAX_SALTS = 50
 
 
 def _library_dirs() -> tuple[str, ...]:
@@ -65,6 +67,7 @@ class SiteStats:
     fix: str = ""  # suggested change, one line
     before: list[str] = field(default_factory=list)  # first items of the first permuted event
     after: list[str] = field(default_factory=list)
+    salts: list[str] = field(default_factory=list)  # hashed; sites that share one belong together
 
     def to_dict(self) -> dict[str, Any]:
         s = self.site
@@ -73,6 +76,7 @@ class SiteStats:
             "source": s.source, "events": self.events, "permuted": self.permuted,
             "max_items": self.max_items, "detail": self.detail, "fix": self.fix,
             "before": list(self.before), "after": list(self.after),
+            "salts": list(self.salts),
         }
 
 
@@ -180,7 +184,7 @@ class Engine:
         site = site or self.find_site(kind)
         if site is None:
             return None
-        nth, stats = self._note(site, n, detail, fix)
+        nth, stats = self._note(site, n, detail, fix, salt)
         if not self._enabled(site):
             return None
         perm = list(range(n))
@@ -219,7 +223,7 @@ class Engine:
         site = site or self.find_site(kind)
         if site is None:
             return None
-        nth, stats = self._note(site, 0, detail, fix)
+        nth, stats = self._note(site, 0, detail, fix, salt)
         if not self._enabled(site):
             return None
         with self._lock:
@@ -244,7 +248,7 @@ class Engine:
     def _enabled(self, site: Site) -> bool:
         return self.mode == "shuffle" and (self.only is None or site.key in self.only)
 
-    def _note(self, site: Site, n: int, detail: str, fix: str) -> tuple[int, SiteStats]:
+    def _note(self, site: Site, n: int, detail: str, fix: str, salt: "str | None") -> tuple[int, SiteStats]:
         with self._lock:
             stats = self.sites.get(site.key)
             if stats is None:
@@ -252,6 +256,10 @@ class Engine:
             nth = stats.events
             stats.events += 1
             stats.max_items = max(stats.max_items, n)
+            if salt is not None and len(stats.salts) < MAX_SALTS:
+                short = hashlib.blake2b(salt.encode("utf-8", "replace"), digest_size=6).hexdigest()
+                if short not in stats.salts:
+                    stats.salts.append(short)
             return nth, stats
 
     def _permute(self, idx: list[int], salt: str) -> list[int]:

@@ -51,3 +51,13 @@ def test_minimize_single_and_pair():
     keys = [str(i) for i in range(20)]
     assert minimize(keys, lambda s: "13" in s) == (["13"], True)
     assert minimize(keys, lambda s: {"3", "17"} <= s, budget=200) == (["3", "17"], True)
+
+
+def test_minimize_keeps_sites_of_one_source_together():
+    salts = {"2": ["d"], "7": ["d"]}
+
+    def pairing(s):  # 2 and 7 on alone disagree, which real life never shows; 4 is the bug
+        return "4" in s or ("2" in s) != ("7" in s)
+
+    assert minimize([str(i) for i in range(9)], pairing, salts=salts) == (["4"], True)
+    assert minimize(["2", "7"], lambda s: "7" in s, salts=salts) == (["7"], True)
