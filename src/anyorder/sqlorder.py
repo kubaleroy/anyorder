@@ -29,10 +29,14 @@ MAX_SQL = 50_000
 
 @dataclass(frozen=True)
 class Key:
-    """One sort key: an output column by position, by position from the end, or by name."""
+    """One sort key: an output column by position (from the end if negative) or by name.
+
+    With both, the name must also be unique in the output.
+    """
 
     index: int | None = None
     name: str | None = None
+    absent: str | None = None  # a name that must not occur in the output
 
 
 @dataclass(frozen=True)
@@ -52,12 +56,16 @@ class Verdict:
         folded = [n.casefold() if isinstance(n, str) else "" for n in names]
         out = []
         for key in self.keys:
+            if key.name is not None and folded.count(key.name.casefold()) != 1:
+                return None
+            if key.absent is not None and key.absent.casefold() in folded:
+                return None
             if key.index is not None:
                 pos = key.index if key.index >= 0 else len(names) + key.index
                 if not 0 <= pos < len(names):
                     return None
                 out.append(pos)
-            elif key.name is not None and folded.count(key.name.casefold()) == 1:
+            elif key.name is not None:
                 out.append(folded.index(key.name.casefold()))
             else:
                 return None
@@ -608,13 +616,17 @@ class _Columns:
             [c for c in self.columns if c.alias is None and c.output == name],
         ):
             if hits:
-                return self.key(hits[0]) if len({c.norm for c in hits}) == 1 else None
+                key = self.key(hits[0]) if len({c.norm for c in hits}) == 1 else None
+                # Of two columns with this name, which one sorts depends on the database.
+                return replace(key, name=name) if key else None
         if self.stars:
             return Key(name=name)
         if self.compound or self.merged:
             return None
         hits = [c for c in self.columns if c.path and c.path[-1] == name]
-        return self.key(hits[0]) if hits and len({c.path for c in hits}) == 1 else None
+        key = self.key(hits[0]) if hits and len({c.path for c in hits}) == 1 else None
+        # An expression without alias gets a name from the database; if it is this one, it wins.
+        return replace(key, absent=name) if key else None
 
     def by_reference(self, path: tuple[str, ...]) -> Key | None:
         for column in self.columns:
