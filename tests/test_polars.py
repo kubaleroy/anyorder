@@ -212,8 +212,9 @@ ORDERED = {
     "group_by": lambda f: f.group_by("k", maintain_order=True).agg(pl.col("v").sum()),
     "group_by.head": lambda f: f.group_by("k", maintain_order=True).head(1),
     "unique": lambda f: f.unique("k", keep="first", maintain_order=True),
-    "join.left": lambda f: f.join(other(f), on="k", maintain_order="left"),
-    "join.right": lambda f: f.join(other(f), on="k", maintain_order="right"),
+    "join.left": lambda f: f.join(other(f), on="k", maintain_order="left").select("v"),
+    # Only the order of the right side is promised: which left match comes first is open.
+    "join.right": lambda f: f.join(other(f), on="k", maintain_order="right").select("w"),
     "join.left_right": lambda f: f.join(other(f), on="k", maintain_order="left_right"),
     "sort stable": lambda f: f.sort("g", maintain_order=True),
     "filter": lambda f: f.filter(pl.col("v") > 2),
