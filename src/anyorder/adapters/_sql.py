@@ -73,6 +73,25 @@ def _comparable(value: Any) -> Any:
     return value
 
 
+class Planned(str):
+    """A statement that carries its plan to the thread that will execute it."""
+
+    plan: Plan | None = None
+
+
+def carry(sql: Any, dialect: str) -> Any:
+    """The statement with its plan attached if the user's line is on the stack, else as it was."""
+    engine = core.current()
+    if engine is None or not isinstance(sql, str) or isinstance(sql, Planned):
+        return sql
+    found = plan(engine, sql, dialect)
+    if found is None:
+        return sql
+    planned = Planned(sql)
+    planned.plan = found
+    return planned
+
+
 def plan(engine: core.Engine, sql: str, dialect: str) -> Plan | None:
     """The plan for a statement just executed by the code up the stack, or None to leave it alone."""
     verdict = analyse(sql, dialect)
@@ -109,7 +128,8 @@ def _library_frames(engine: core.Engine) -> Iterator[types.FrameType]:
 
 def _fix(verdict: Verdict, frames: list[types.FrameType], modules: list[str]) -> str:
     django = any(m.startswith("django.db.models") for m in modules)
-    alchemy = any(m.startswith("sqlalchemy.") for m in modules) and not _is_text(frames)
+    text = _is_text(frames) if any(m.startswith("sqlalchemy.") for m in modules) else True
+    alchemy = text is False
     if verdict.status == ORDERED_BY:
         if django:
             return 'add a unique tie-breaker: .order_by(..., "pk")'
@@ -122,18 +142,20 @@ def _fix(verdict: Verdict, frames: list[types.FrameType], modules: list[str]) ->
         return "add .order_by(...) to the queryset"
     if alchemy:
         return "add .order_by(...) to the query"
+    if text is None:
+        return "add .order_by(...) or ORDER BY to the query"
     return "add ORDER BY to the query"
 
 
-def _is_text(frames: list[types.FrameType]) -> bool:
-    """Did the user hand SQLAlchemy plain SQL?"""
+def _is_text(frames: list[types.FrameType]) -> bool | None:
+    """Did the user hand SQLAlchemy plain SQL? None if unknown: its asyncio layer hides the frames."""
     for frame in frames:
         name = frame.f_code.co_name
         if name == "exec_driver_sql":
             return True
         if name == "_execute_clauseelement":
             return type(frame.f_locals.get("elem")).__name__ == "TextClause"
-    return False
+    return None
 
 
 def _shorten(text: str, width: int = 80) -> str:

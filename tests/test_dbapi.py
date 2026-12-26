@@ -205,9 +205,11 @@ def test_sqlalchemy(dsn, driver):
                 got = ids(con.execute(unordered)), ids(con.execute(tied))
             db.dispose()
     assert got == (DOWN, [2, 1, 0, 5, 4, 3])
-    assert {s.fix for s in e.sites.values()} == {
-        "add .order_by(...) to the query", "add a unique tie-breaker: .order_by(..., Model.id)",
-    }  # fmt: skip
+    fixes = {s.fix for s in e.sites.values()}
+    if driver in ("psycopg_async", "asyncpg"):
+        assert fixes == {"add .order_by(...) or ORDER BY to the query", "add a unique tie-breaker, e.g. ORDER BY t.g, id"}
+    else:
+        assert fixes == {"add .order_by(...) to the query", "add a unique tie-breaker: .order_by(..., Model.id)"}
 
 
 # -- psycopg2 ------------------------------------------------------------------------------------

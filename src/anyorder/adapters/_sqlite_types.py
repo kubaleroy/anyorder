@@ -69,9 +69,14 @@ class _Cursor(sqlite3.Cursor):
 
     def execute(self, *args: Any) -> Any:
         self._ao_forget()
+        carried = None
+        if args and isinstance(args[0], _sql.Planned):
+            carried, args = args[0].plan, (str(args[0]), *args[1:])
         result = super().execute(*args)
         engine = core.current()
-        if engine is not None and isinstance(args[0], str):
+        if carried is not None:
+            self._ao_plan = carried
+        elif engine is not None and isinstance(args[0], str):
             self._ao_plan = _sql.plan(engine, args[0], "sqlite")
         return result
 

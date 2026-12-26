@@ -423,6 +423,90 @@ def test_sqlalchemy():
             assert conn.exec_driver_sql("SELECT id FROM users").fetchmany(2) == [(6,), (5,)]
 
 
+# -- aiosqlite ---------------------------------------------------------------------------------------
+
+
+def test_aiosqlite():
+    aiosqlite = pytest.importorskip("aiosqlite")
+    import asyncio
+
+    async def main():
+        async with aiosqlite.connect(":memory:") as db:
+            await db.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, g)")
+            await db.executemany("INSERT INTO t VALUES (?, ?)", [(i, i // 4) for i in range(N)])
+            async with db.execute(SQL) as cur:  # with
+                assert [r[0] async for r in cur] == DOWN
+            cur = await db.cursor()
+            await cur.execute(SQL + " WHERE id > ?", (5,))  # cursor
+            assert await cur.fetchone() == (9,)
+            assert ids(await cur.fetchmany(2)) == [8, 7] and ids(await cur.fetchall()) == [6]
+            assert await cur.fetchone() is None
+            both = await asyncio.gather(db.execute_fetchall(SQL), db.execute_fetchall(SQL))  # gather
+            assert [ids(rows) for rows in both] == [DOWN, DOWN]
+            assert ids(await asyncio.create_task(helper(db))) == [3, 2, 1, 0, 7, 6, 5, 4, 9, 8]
+            assert ids(await db.execute_fetchall("SELECT id FROM t ORDER BY id")) == UP
+            assert ids(await db.execute_fetchall(SQL)) == UP  # anyorder: ignore
+            assert await db.execute_insert("INSERT INTO t (g) VALUES (1)") == (N,)
+            db.row_factory = aiosqlite.Row
+            assert [r["id"] for r in await db.execute_fetchall("SELECT id FROM t WHERE id < 2")] == [1, 0]
+            with pytest.raises(sqlite3.OperationalError):
+                await db.execute("SELECT * FROM nothing")
+
+    async def helper(db):
+        return await db.execute_fetchall("SELECT id, g FROM t ORDER BY g")  # helper
+
+    with core.activate(engine()) as e:
+        asyncio.run(main())
+    sources = [s.site.source for s in e.sites.values()]
+    assert [s.split("# ")[1] for s in sources if "# " in s] == ["with", "cursor", "gather", "helper"]
+    assert len(sources) == 5
+    asyncio.run(_plain(aiosqlite))
+
+
+async def _plain(aiosqlite):
+    async with aiosqlite.connect(":memory:") as db:
+        await db.executescript("CREATE TABLE t (id); INSERT INTO t VALUES (1), (2);")
+        assert await db.execute_fetchall(SQL) == [(1,), (2,)]
+
+
+def test_sqlalchemy_asyncio():
+    pytest.importorskip("aiosqlite")
+    pytest.importorskip("greenlet")
+    sa = pytest.importorskip("sqlalchemy")
+    import asyncio
+
+    from sqlalchemy import orm
+    from sqlalchemy.ext import asyncio as sa_async
+
+    class Base(orm.DeclarativeBase):
+        pass
+
+    class Item(Base):
+        __tablename__ = "items"
+        id: orm.Mapped[int] = orm.mapped_column(primary_key=True)
+        rank: orm.Mapped[int]
+
+    async def main():
+        db = sa_async.create_async_engine("sqlite+aiosqlite://")
+        async with db.begin() as con:
+            await con.run_sync(Base.metadata.create_all)
+        async with sa_async.async_sessionmaker(db)() as session:
+            session.add_all([Item(id=i, rank=i // 2) for i in range(1, 6)])
+            await session.commit()
+            result = await session.execute(sa.select(Item))  # select
+            assert [i.id for i in result.scalars()] == [5, 4, 3, 2, 1]
+            rows = await session.scalars(sa.select(Item).order_by(Item.rank))  # ties
+            assert [i.id for i in rows] == [1, 3, 2, 5, 4]
+            assert (await session.scalars(sa.select(Item.id).order_by(Item.id))).all() == [1, 2, 3, 4, 5]
+            assert [r.id async for r in await session.stream(sa.text("SELECT id FROM items"))] == [5, 4, 3, 2, 1]
+        await db.dispose()
+
+    with core.activate(engine()) as e:
+        asyncio.run(main())
+    assert [s.site.source.split("# ")[-1] for s in e.sites.values()][:2] == ["select", "ties"]
+    assert len(e.sites) == 3
+
+
 def test_undo_restores_connect():
     patch = Patcher()
     before = sqlite3.connect
