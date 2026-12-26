@@ -152,6 +152,13 @@ _ALL = (
         'tags = {"b", "a"}\nprint(",".join(sorted(tags)))',
     ),
     Topic(
+        "redis", "Redis command without a promised order", "the items of this Redis reply",
+        "Redis keeps sets and keys in hash tables, so commands such as SMEMBERS and SCAN reply in "
+        "an order that depends on the size and history of the table.",
+        'names = list(r.smembers("names"))',
+        'names = sorted(r.smembers("names"))',
+    ),
+    Topic(
         "futures", "results in order of completion", "the results of these futures", _DONE_WHY,
         "for f in as_completed(futures):\n    out.append(f.result())",
         "for f in futures:  # the order of submission\n    out.append(f.result())",
