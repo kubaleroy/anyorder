@@ -945,21 +945,87 @@ def test_failure_after_repeated_tests_says_so(project):
     project.makepyfile(
         """
         from source import source
-        seen = []
 
-        def test_leaves_state():
-            seen.extend(source("ab"))
+        def test_leaves_a_file():
+            with open("state.txt", "a") as f:
+                f.write("".join(source("ab")))
 
         def test_later():
-            assert len(seen) == 2
+            assert len(open("state.txt").read()) == 2
         """
     )
     result = run(project)
     result.assert_outcomes(passed=1, failed=1)
     result.stdout.fnmatch_lines(["*1 earlier test was run again in this process*", "anyorder: 1 test failed after*"])
-    result = run(project, "--anyorder-isolate")
-    result.assert_outcomes(passed=2)
-    assert "earlier test" not in result.stdout.str()
+
+
+def test_tests_that_change_shared_state_run_once_here(project):
+    project.makepyfile(
+        """
+        import sqlite3
+        from collections import Counter
+
+        import pytest
+        from source import source
+
+        seen, counts = [], Counter()
+
+        class Proxy:
+            # like werkzeug's LocalProxy outside of a request
+            @property
+            def __class__(self):
+                raise RuntimeError
+            __dict__ = __class__
+
+        proxy = Proxy()
+
+        class Store:
+            def __init__(self):
+                self.rows = []
+
+        @pytest.fixture(scope="module")
+        def store():
+            yield Store()
+
+        @pytest.fixture(scope="session")
+        def db():
+            db = sqlite3.connect(":memory:")
+            db.execute("create table t(x)")
+            yield db
+            db.close()
+
+        def test_global():
+            seen.extend(source("ab"))
+
+        def test_counter():
+            counts["x"] += len(source("ab"))
+
+        def test_store(store):
+            store.rows += source("ab")
+
+        def test_db(db):
+            db.executemany("insert into t values (?)", source("ab"))
+
+        class TestClass:
+            @classmethod
+            def setup_class(cls):
+                cls.n = 0
+
+            def test_unchanged(self):
+                assert self.n == 0
+                source("ab")
+
+            def test_attribute(self):
+                type(self).n += len(source("ab"))
+
+        def test_all_ran_once(store, db):
+            assert (len(seen), counts["x"], len(store.rows), TestClass.n) == (2, 2, 2, 2)
+            assert db.execute("select count(*) from t").fetchone() == (2,)
+        """
+    )
+    result, data = results(project, "-v")
+    result.assert_outcomes(passed=7)
+    assert data["checked"] == 6 and not data["skipped"]
 
 
 def test_reasons_are_short(project):

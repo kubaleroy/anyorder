@@ -19,6 +19,7 @@ from typing import Any, Iterator
 import pytest
 
 from . import core
+from ._shared import SharedState
 from .model import Finding, Report
 from .output import render_finding
 from .runner import (
@@ -362,6 +363,7 @@ class Checker(_SharedFixtures):
 
     def _run(self, item: pytest.Item, nextitem: pytest.Item | None, config: core.Config) -> None:
         run = ItemRun(item)
+        shared = SharedState(item, config.is_user_file)
         log = item.ihook.pytest_runtest_logreport
 
         def log_teardown(report: pytest.TestReport) -> None:
@@ -377,7 +379,7 @@ class Checker(_SharedFixtures):
         with _hooks_replaced(item, _LoudHooks(run.hooks, run.extra)), core.activate(engine):
             run.begin()
             try:
-                call, to_check = self._normal_run(run, engine)
+                call, to_check = self._normal_run(run, engine, shared)
                 if not to_check:
                     report = run.phase("teardown", nextitem=following())
                     if call is not None:
@@ -393,7 +395,7 @@ class Checker(_SharedFixtures):
         try:
             if teardown.passed:
                 with run.unnoticed():
-                    payload = self._check(run, config, engine)
+                    payload = self._check(run, config, engine, self.settings.isolate or shared.changed())
                 self._apply(call, payload)
         finally:
             log(report=call)
@@ -404,7 +406,9 @@ class Checker(_SharedFixtures):
         if final is not None:
             log_teardown(final)
 
-    def _normal_run(self, run: ItemRun, engine: core.Engine) -> tuple[pytest.TestReport | None, bool]:
+    def _normal_run(
+        self, run: ItemRun, engine: core.Engine, shared: SharedState
+    ) -> tuple[pytest.TestReport | None, bool]:
         """Setup and call as pytest does them.
 
         Returns (call report, whether to check). The report comes back only if the test passed;
@@ -417,6 +421,7 @@ class Checker(_SharedFixtures):
         _interact(run, setup)
         if not setup.passed:
             return None, False
+        shared.add_fixtures()
         if item.config.getoption("setupshow", False):
             from _pytest.runner import show_test_item
 
@@ -440,7 +445,7 @@ class Checker(_SharedFixtures):
             return {"status": "skipped", "reason": SHARED_REASON, "sites": []}
         return {"status": "untouched"}
 
-    def _check(self, run: ItemRun, config: core.Config, normal: core.Engine) -> dict[str, Any]:
+    def _check(self, run: ItemRun, config: core.Config, normal: core.Engine, isolate: bool) -> dict[str, Any]:
         settings, item = self.settings, run.item
         plans = make_plans(settings.rounds, settings.seed)
         seen = {key: stats.to_dict() for key, stats in normal.sites.items()}
@@ -460,10 +465,10 @@ class Checker(_SharedFixtures):
             return out
 
         scope = "test"
-        if not settings.isolate:
+        if not isolate:
             self.repeated += bool(plans)
             verdict = investigate(here, plans)
-        if settings.isolate or verdict.status == "unstable":
+        if isolate or verdict.status == "unstable":
             scope = "all"
             child = self._child(item, config)
             verdict = investigate(lambda plan: note(child(plan)), plans, CHILD_BUDGET)
@@ -471,7 +476,7 @@ class Checker(_SharedFixtures):
         if verdict.status == "unstable":
             payload.update(status="skipped", reason=verdict.reason)
         elif verdict.status == "untouched" and plans:
-            reason = "unspecified order only sometimes" if settings.isolate else CACHED_REASON
+            reason = "unspecified order only sometimes" if isolate else CACHED_REASON
             payload.update(status="skipped", reason=reason)
         elif verdict.status == "finding":
             payload["finding"] = self._finding(item, verdict, scope).to_dict()

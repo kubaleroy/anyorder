@@ -17,7 +17,7 @@ Values, types, lengths, cursor semantics and exceptions must be identical to the
 - `model.py`: Finding and Report, shared by plugin, CLI and output formats.
 - `search.py`: delta debugging over site keys.
 - `pytest_plugin.py` (options only, loaded in every pytest run, so it imports nothing), `_checking.py`,
-  `runner.py`: the pytest side. `cli.py`, `output.py`: command line and formats.
+  `_shared.py` (which tests must not run twice in one process), `runner.py`: the pytest side. `cli.py`, `output.py`: command line and formats.
 
 ## Adapter conventions
 - `kind` is `<family>.<what>`: `fs.listdir`, `sql.no-order-by`, `sql.ties`, `polars.group_by`, `set.iter`, `futures.as_completed`.

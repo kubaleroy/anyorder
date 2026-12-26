@@ -19,7 +19,9 @@ ABC = "s = {'a', 'b', 'c', 'd', 'e'}\nnatural = [*map(str, iter(s))]  # anyorder
 
 
 @pytest.fixture(autouse=True)
-def restore_roots():
+def restore_roots(monkeypatch):
+    monkeypatch.setattr(sets, "NUMBERS_TOO", True)  # numbers make short tests
+    monkeypatch.setenv("ANYORDER_NUMBER_SETS", "1")
     before = sets._config
     yield
     sets._config = before
@@ -797,15 +799,18 @@ def test_objects_with_methods_of_their_own_are_still_shuffled(pytester):
             def save(self):
                 pass
 
-        def test_it(tmp_path):
+        def test_it():
             order = Order()
             order.save()
-            log = tmp_path / "log"
-            first = [t for t in order.tags]
-            known = KNOWN.setdefault("x", first)
-            assert first == known
-
-        KNOWN = {}
+            natural = list(order.tags)  # anyorder: ignore
+            found = [t for t in order.tags]
+            assert found == natural
         """
     )
     pytester.runpytest_subprocess("--anyorder").assert_outcomes(failed=1)
+
+
+def test_sets_of_numbers_are_left_alone_by_default(program, monkeypatch):
+    monkeypatch.setattr(sets, "NUMBERS_TOO", False)
+    seen = program("s = {5, 1, 9.5, True}\nsame = list(s) == [x for x in s]\nt = {1, 'a'}\nmixed = list(t)")
+    assert seen["same"] and program.keys == ["set.iter@4"]
