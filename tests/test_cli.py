@@ -221,6 +221,7 @@ def test_normal_runs_that_differ_because_of_the_order_are_a_finding(cli):
 
 @adapter("polars_")
 def test_real_polars_group_by(cli):
+    pytest.importorskip("polars")
     done = cli("run", "script.py", script="""
         import polars as pl
         n = 300_000
