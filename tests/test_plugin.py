@@ -68,6 +68,21 @@ def test_off_by_default(project):
     result.stdout.no_fnmatch_line("*anyorder:*")
 
 
+def test_off_means_nothing_is_imported_or_patched(project):
+    project.makepyfile(
+        """
+        import builtins, os, sys
+
+        def test_it():
+            loaded = {m for m in sys.modules if m.startswith("anyorder")}
+            assert loaded == {"anyorder", "anyorder.pytest_plugin"}
+            assert type(os.listdir) is type(len)
+            assert not hasattr(builtins, "__anyorder__")
+        """
+    )
+    project.runpytest_subprocess().assert_outcomes(passed=1)
+
+
 def test_names_the_line(project):
     project.makepyfile(test_a=BAD)
     result, data = results(project)
