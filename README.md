@@ -1,5 +1,7 @@
 # Anyorder
 
+> **Made with AI:** Unfortunately, this project was largely made by an AI, Anthropic's Claude Opus 5.6, and not written by hand by a person. I know some people are strongly against that, and I'm sorry if that includes you. I'd rather be open about it.
+
 Your test passes because the rows came back in a lucky order. Anyorder finds the line that relies on luck.
 
 A SQL query without `ORDER BY`, a directory listing, a set, a Polars `group_by`: none of them promise

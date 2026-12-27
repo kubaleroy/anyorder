@@ -1,5 +1,7 @@
 # Anyorder for VS Code
 
+> **Made with AI:** Unfortunately, this project was largely made by an AI, Anthropic's Claude Opus 5.6, and not written by hand by a person. I know some people are strongly against that, and I'm sorry if that includes you. I'd rather be open about it.
+
 Anyorder reruns passing tests with every result of unspecified order shuffled, and names
 the line that relied on it. This extension shows that line in the editor.
 
