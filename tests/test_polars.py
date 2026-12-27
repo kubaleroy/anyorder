@@ -580,7 +580,9 @@ def test_line_in_a_multi_line_chain():
         )
     assert out.height == 8
     lines = {s.site.kind: s.site.source for s in eng.sites.values()}
-    assert lines == {"polars.group_by": '.group_by("g")', "polars.join": ".join("}
+    # Python 3.10 gives a call with keywords the line on which the whole chain starts.
+    join = ".join(" if sys.version_info >= (3, 11) else "DF.lazy()"
+    assert lines == {"polars.group_by": '.group_by("g")', "polars.join": join}
 
 
 def test_fix_names_the_keys():

@@ -30,7 +30,8 @@ def caught(func, *args):
     with warnings.catch_warnings(record=True) as seen:
         warnings.simplefilter("always")
         func(*args)
-    return [(w.filename, w.lineno) for w in seen]
+    # Objects left by other tests may be collected right now and warn that they were not closed.
+    return [(w.filename, w.lineno) for w in seen if not issubclass(w.category, ResourceWarning)]
 
 
 def deprecated(level, **kw):
@@ -95,7 +96,7 @@ def test_skip_file_prefixes(level, prefix):
 
 
 def test_duckdb_blames_its_caller():
-    duckdb = pytest.importorskip("duckdb")
+    duckdb = pytest.importorskip("duckdb", minversion="2.0", reason="DuckDB 1 warns from C, which we cannot adjust")
     relation = duckdb.sql("select 1 as a")
 
     def program():

@@ -138,6 +138,7 @@ Anyorder itself was wrong or in the way; those are fixed. Suites took 1 to 2 tim
 
 - Tests that leave files or rows on a database server behind can affect later tests when they are
   rerun. Until your suite is clean, run Anyorder as a separate CI job in `warn` mode.
+- On Python 3.10 a call in a chain of several lines may be reported at the line where the chain starts.
 
 ## Similar tools
 
