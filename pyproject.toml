@@ -19,6 +19,10 @@ classifiers = [
   "Topic :: Software Development :: Testing",
 ]
 
+[project.urls]
+Repository = "https://github.com/kubaleroy/anyorder"
+Issues = "https://github.com/kubaleroy/anyorder/issues"
+
 [project.optional-dependencies]
 dev = [
   "pytest>=8", "pytest-xdist", "pytest-asyncio", "pytest-rerunfailures",
@@ -42,4 +46,4 @@ testpaths = ["tests"]
 addopts = "-p pytester"
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "tests", "docs", "README.md", "LICENSE"]
+include = ["/src", "/tests", "/docs", "/README.md", "/LICENSE"]

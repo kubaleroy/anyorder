@@ -49,10 +49,10 @@ that nobody notices.
 
 ## Install
 
-Python 3.10 or later. No dependencies. Not on PyPI yet, so install from a checkout:
+Python 3.10 or later. No dependencies.
 
 ```sh
-pip install .
+pip install anyorder
 pytest --anyorder        # your test suite
 anyorder run script.py   # a script: it really runs, several times, so use test data
 ```
@@ -66,7 +66,7 @@ Nothing happens to a test run without `--anyorder`.
 | Files | `os.listdir`, `scandir`, `walk`, `glob`, `Path.iterdir/glob/rglob` | anything you pass through `sorted` |
 | SQL | rows without `ORDER BY`; rows that tie in `ORDER BY` when the key is selected | orders the query settles, and queries it isn't sure about |
 | Drivers | sqlite3, aiosqlite, DuckDB, psycopg 3, psycopg2, asyncpg, PyMySQL, and Django and SQLAlchemy on top of them | server-side cursors, COPY |
-| Polars | `group_by`, `join`, `unique`, `value_counts`, `partition_by`, sort ties and more, eager and lazy ([table](docs/polars.md)) | `maintain_order=True`, or any order the docs promise |
+| Polars | `group_by`, `join`, `unique`, `value_counts`, `partition_by`, sort ties and more, eager and lazy ([table](https://github.com/kubaleroy/anyorder/blob/main/docs/polars.md)) | `maintain_order=True`, or any order the docs promise |
 | pandas | ties under the default, unstable sort | everything else, because pandas keeps order |
 | Sets | iteration, `list(s)`, `",".join(s)`, `s.pop()`, unpacking | dicts, which are ordered; sets of only numbers, which CPython iterates alike every time (`ANYORDER_NUMBER_SETS=1` includes them) |
 | Concurrency | `as_completed` (futures, asyncio), `imap_unordered` | `Executor.map`, `gather` |
@@ -103,7 +103,7 @@ For one line, write `# anyorder: ignore` at its end. For one test, use `@pytest.
 fixtures. It works with pytest-xdist.
 
 In CI, `anyorder test --format github` marks the lines in a pull request. `sarif`, `html` and `json`
-work too. There is also a small [VS Code extension](editors/vscode).
+work too. There is also a small [VS Code extension](https://github.com/kubaleroy/anyorder/tree/main/editors/vscode).
 
 ## Tried on real packages
 
@@ -122,7 +122,7 @@ in the packages' own code. Three examples, each confirmed without Anyorder:
 
 Another 144 failing tests were order-dependent only in the test itself. Some came from sets of
 numbers in networkx, which Anyorder no longer shuffles. The trials also exposed four cases where
-Anyorder itself was wrong or in the way; those are fixed. Suites took 1 to 2 times as long. Details are in [docs/trials.md](docs/trials.md).
+Anyorder itself was wrong or in the way; those are fixed. Suites took 1 to 2 times as long. Details are in [docs/trials.md](https://github.com/kubaleroy/anyorder/blob/main/docs/trials.md).
 
 ## What it can't do
 
@@ -135,11 +135,9 @@ Anyorder itself was wrong or in the way; those are fixed. Suites took 1 to 2 tim
   fixture or a global, is rerun in a new process, and listed as skipped if that doesn't work either.
 - What a test leaves in a file or a database server is left there once per rerun, so a later test may
   fail that passes without `--anyorder`. The report says so when that is possible. Mark the test that
-  leaves things behind with `@pytest.mark.anyorder(False)`.
+  leaves things behind with `@pytest.mark.anyorder(False)`. Until your suite is clean, run Anyorder as a
+  separate CI job in `warn` mode.
 - Tests that pytest-rerunfailures may repeat aren't checked.
-
-- Tests that leave files or rows on a database server behind can affect later tests when they are
-  rerun. Until your suite is clean, run Anyorder as a separate CI job in `warn` mode.
 - On Python 3.10 a call in a chain of several lines may be reported at the line where the chain starts.
 
 ## Similar tools
@@ -157,6 +155,6 @@ pip install -e '.[dev]'
 pytest -n 4
 ```
 
-The [design notes](docs/DESIGN.md) explain the parts and how to write an adapter.
+The [design notes](https://github.com/kubaleroy/anyorder/blob/main/docs/DESIGN.md) explain the parts and how to write an adapter.
 
 MIT licensed.
