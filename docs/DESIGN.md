@@ -31,11 +31,5 @@ Values, types, lengths, cursor semantics and exceptions must be identical to the
 - Code style: small functions, type hints, comments only for what the code cannot say.
 
 ## Working in this repo
-Shared tree at /home/user/second/anyorder, venv at /home/user/second/v (`. /home/user/second/v/bin/activate`).
-Several agents work here at once: edit only the files you own, run only your own test files, and commit
-only your own paths: `git add <paths> && git commit -m "..." -- <paths>` (retry if the index is locked).
-End commit messages with:
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01PLDLTw18nCM4ePXhcMMDz4
-Tests must use real libraries, not mocks, and include cases that must NOT be shuffled. If you need a change
-in a file you don't own, put it in your final report. Final report: max 200 words, what works, known gaps, requests.
+Set up with `pip install -e '.[dev]'` and run `pytest -n 4`. Tests use real libraries, not mocks, and
+include cases that must NOT be shuffled.
